@@ -1,3 +1,6 @@
+/**
+ * Proxy for the main wireless device.
+ */
 public class AstalNetwork.Wifi : Object {
     internal const string ICON_EXCELLENT = "network-wireless-signal-excellent-symbolic";
     internal const string ICON_OK = "network-wireless-signal-ok-symbolic";
@@ -11,112 +14,263 @@ public class AstalNetwork.Wifi : Object {
     internal const string ICON_NO_ROUTE = "network-wireless-no-route-symbolic";
     internal const string ICON_HOTSPOT = "network-wireless-hotspot-symbolic";
 
-    private HashTable<string, AccessPoint> _access_points =
-        new HashTable<string, AccessPoint>(str_hash, str_equal);
+    private HashTable<NM.AccessPoint, AccessPoint> _access_points = new HashTable<NM.AccessPoint, AccessPoint>(
+        direct_hash,
+        direct_equal
+    );
 
-    public NM.DeviceWifi device { get; construct set; }
+    private GenericSet<NM.AccessPoint> pending_access_points = new GenericSet<NM.AccessPoint>(
+        direct_hash,
+        direct_equal
+    );
 
+    private NM.Client client;
+
+    private NM.DeviceWifi? _device;
+
+    /**
+     * The underlying wireless device, `null` when there is none.
+     */
+    public NM.DeviceWifi? device {
+        get { return _device; }
+    }
+
+    /**
+     * The active connection of the device.
+     */
     public NM.ActiveConnection? active_connection { get; private set; }
     private ulong connection_handler = 0;
 
+    /**
+     * The access point the device is connected to.
+     */
     public AccessPoint? active_access_point { get; private set; }
     private ulong ap_handler = 0;
 
+    private ulong scan_handler = 0;
+    private ulong[] device_handlers = {};
+
+    /**
+     * The access points the device can see.
+     * Access points without an ssid, such as hidden networks, are not listed.
+     */
     public List<weak AccessPoint> access_points {
         owned get { return _access_points.get_values(); }
     }
 
+    /**
+     * Whether wireless is enabled.
+     */
     public bool enabled {
-        get { return device.client.wireless_enabled; }
-        set { device.client.wireless_enabled = value; }
+        get { return client.wireless_enabled; }
+        set { client.wireless_enabled = value; }
     }
 
+    /**
+     * The state of the active connection.
+     */
     public Internet internet { get; private set; }
+
+    /**
+     * The channel bandwidth of the active access point in MHz.
+     */
     public uint bandwidth { get; private set; }
-    public string ssid { get; private set; }
+
+    /**
+     * The ssid of the active access point.
+     */
+    public string? ssid { get; private set; }
+
+    /**
+     * The signal strength of the active access point in percent.
+     */
     public uint8 strength { get; private set; }
+
+    /**
+     * The frequency of the active access point in MHz.
+     */
     public uint frequency { get; private set; }
+
+    /**
+     * The state of the device.
+     */
     public DeviceState state { get; private set; }
+
+    /**
+     * Icon name representing the state and signal strength of the connection.
+     */
     public string icon_name { get; private set; }
+
+    /**
+     * Whether the device is sharing its connection as a hotspot.
+     */
     public bool is_hotspot { get; private set; }
+
+    /**
+     * Whether a scan requested with [method@AstalNetwork.Wifi.scan] is in progress.
+     */
     public bool scanning { get; private set; }
 
-    public signal void access_point_added(AccessPoint ap) ;
-    public signal void access_point_removed(AccessPoint ap) ;
+    /**
+     * Emitted when an access point becomes visible.
+     */
+    public signal void access_point_added(AccessPoint ap) {
+        notify_property("access-points");
+    }
 
-    internal Wifi(NM.DeviceWifi device) {
-        this.device = device;
+    /**
+     * Emitted when an access point is no longer visible.
+     */
+    public signal void access_point_removed(AccessPoint ap) {
+        notify_property("access-points");
+    }
 
-        foreach (var ap in device.access_points) {
-            var new_ap = new AccessPoint(this, ap);
-            _access_points.set(ap.bssid, new_ap);
-            access_point_added(new_ap);
+    internal Wifi(NM.Client client) {
+        this.client = client;
+
+        client.notify["wireless-enabled"].connect(() => {
+            notify_property("enabled");
+        });
+        client.notify.connect(() => {
+            icon_name = _icon();
+        });
+        icon_name = _icon();
+    }
+
+    internal void set_device(NM.DeviceWifi? device) {
+        if (_device == device) return;
+        if (_device != null) unset_device();
+
+        _device = device;
+        notify_property("device");
+
+        if (device == null) {
+            icon_name = _icon();
+            return;
         }
 
-        device.access_point_added.connect((access_point) => {
-            var ap = (NM.AccessPoint)access_point;
-            var new_ap = new AccessPoint(this, ap);
-            _access_points.set(ap.bssid, new_ap);
-            access_point_added(new_ap);
-            notify_property("access-points");
+        freeze_notify();
+        foreach (var ap in device.access_points) {
+            add_access_point(ap);
+        }
+        thaw_notify();
+
+        device_handlers += device.access_point_added.connect((access_point) => {
+            add_access_point((NM.AccessPoint)access_point);
         });
 
-        device.access_point_removed.connect((access_point) => {
+        device_handlers += device.access_point_removed.connect((access_point) => {
             var ap = (NM.AccessPoint)access_point;
-            var rem_ap = _access_points.get(ap.bssid);
-            _access_points.remove(ap.bssid);
-            access_point_removed(rem_ap);
-            notify_property("access-points");
+            if (ap in pending_access_points) stop_pending_access_point(ap);
+
+            var rem_ap = _access_points.get(ap);
+            if (rem_ap != null) {
+                _access_points.remove(ap);
+                access_point_removed(rem_ap);
+            }
         });
 
         on_active_connection();
-        device.notify["active-connection"].connect(on_active_connection);
+        device_handlers += device.notify["active-connection"].connect(on_active_connection);
 
         on_active_access_point();
-        device.notify["active-access-point"].connect(on_active_access_point);
+        device_handlers += device.notify["active-access-point"].connect(on_active_access_point);
 
         state = (DeviceState)device.state;
-        device.client.notify["wireless-enabled"].connect(() => notify_property("enabled"));
-        device.state_changed.connect((n, o, r) => {
+        device_handlers += device.state_changed.connect((n, o, r) => {
             state_changed(n, o, r);
             state = (DeviceState)n;
         });
 
-        device.notify.connect(() => { icon_name = _icon(); });
-        device.client.notify.connect(() => { icon_name = _icon(); });
+        device_handlers += device.notify.connect(() => {
+            icon_name = _icon();
+        });
         icon_name = _icon();
     }
 
+    private void unset_device() {
+        foreach (var id in device_handlers) {
+            SignalHandler.disconnect(_device, id);
+        }
+        device_handlers = {};
+
+        if (connection_handler > 0) {
+            active_connection.disconnect(connection_handler);
+            connection_handler = 0;
+        }
+        active_connection = null;
+
+        if (ap_handler > 0) {
+            active_access_point.disconnect(ap_handler);
+            ap_handler = 0;
+        }
+        active_access_point = null;
+
+        finish_scan();
+        pending_access_points.foreach((ap) => {
+            ap.notify["ssid"].disconnect(on_pending_ssid);
+        });
+        pending_access_points.remove_all();
+
+        freeze_notify();
+        foreach (var ap in _access_points.steal_all_values()) {
+            access_point_removed(ap);
+        }
+        thaw_notify();
+
+        internet = Internet.DISCONNECTED;
+        state = DeviceState.UNKNOWN;
+        is_hotspot = false;
+        on_active_access_point_notify();
+    }
+
+    /**
+     * Emitted when the state of the device changes.
+     */
     public signal void state_changed(
         DeviceState new_state,
         DeviceState old_state,
-        NM.DeviceStateReason reaseon
+        NM.DeviceStateReason reason
     );
 
+    /**
+     * Request a scan for access points.
+     * Does nothing while a scan is already in progress or when there is no device.
+     */
     public void scan() {
+        if (scanning || (_device == null)) return;
+
+        var device = _device;
         scanning = true;
-        var last_scan = device.last_scan;
+        scan_handler = device.notify["last-scan"].connect(finish_scan);
+
         device.request_scan_async.begin(null, (_, res) => {
             try {
                 device.request_scan_async.end(res);
-                Timeout.add(1000, () => {
-                    if (device.last_scan == last_scan) return Source.CONTINUE;
-
-                    scanning = false;
-                    return Source.REMOVE;
-                }, Priority.DEFAULT);
             } catch (Error err) {
+                finish_scan();
                 critical(err.message);
             }
         });
     }
 
+    private void finish_scan() {
+        if (scan_handler > 0) {
+            SignalHandler.disconnect(_device, scan_handler);
+            scan_handler = 0;
+        }
+        scanning = false;
+    }
+
+    /**
+     * Disconnect the active connection of the device.
+     */
     public async void deactivate_connection() throws Error {
-        if (device.active_connection == null) {
+        if ((_device == null) || (_device.active_connection == null)) {
             return;
         }
 
-        yield device.client.deactivate_connection_async(device.active_connection, null);
+        yield client.deactivate_connection_async(_device.active_connection, null);
     }
 
     private void on_active_connection() {
@@ -131,15 +285,52 @@ public class AstalNetwork.Wifi : Object {
         if (active_connection != null) {
             connection_handler = active_connection.notify["state"].connect(() => {
                 internet = Internet.from_device(device);
+                icon_name = _icon();
             });
+        }
+
+        internet = Internet.from_device(device);
+        icon_name = _icon();
+    }
+
+    private AccessPoint? add_access_point(NM.AccessPoint ap) {
+        if (_access_points.contains(ap)) return null;
+
+        if (ap.ssid == null) {
+            if (!(ap in pending_access_points)) {
+                pending_access_points.add(ap);
+                ap.notify["ssid"].connect(on_pending_ssid);
+            }
+            return null;
+        }
+
+        var new_ap = new AccessPoint(this, ap);
+        _access_points.set(ap, new_ap);
+        access_point_added(new_ap);
+        return new_ap;
+    }
+
+    private void on_pending_ssid(Object obj, ParamSpec pspec) {
+        var ap = (NM.AccessPoint)obj;
+        if (ap.ssid == null) return;
+
+        stop_pending_access_point(ap);
+        if ((add_access_point(ap) != null) && (ap == _device.active_access_point)) {
+            on_active_access_point();
         }
     }
 
+    private void stop_pending_access_point(NM.AccessPoint ap) {
+        ap.notify["ssid"].disconnect(on_pending_ssid);
+        pending_access_points.remove(ap);
+    }
+
+    // falls back to defaults when there is no active access point
     private void on_active_access_point_notify() {
-        bandwidth = active_access_point.bandwidth;
-        frequency = active_access_point.frequency;
-        strength = active_access_point.strength;
-        ssid = active_access_point.ssid;
+        bandwidth = active_access_point?.bandwidth ?? 0;
+        frequency = active_access_point?.frequency ?? 0;
+        strength = active_access_point?.strength ?? 0;
+        ssid = active_access_point?.ssid;
     }
 
     private void on_active_access_point() {
@@ -151,16 +342,21 @@ public class AstalNetwork.Wifi : Object {
 
         var ap = device.active_access_point;
         if (ap != null) {
-            active_access_point = _access_points.get(ap.bssid);
-            on_active_access_point_notify();
-            ap_handler = active_access_point.notify.connect(on_active_access_point_notify);
+            add_access_point(ap);
+
+            active_access_point = _access_points.get(ap);
+            if (active_access_point != null) {
+                ap_handler = active_access_point.notify.connect(on_active_access_point_notify);
+            }
         }
+
+        on_active_access_point_notify();
     }
 
     private string _icon() {
         if (!enabled) return ICON_DISABLED;
 
-        var full = device.client.connectivity == NM.ConnectivityState.FULL;
+        var full = client.connectivity == NM.ConnectivityState.FULL;
 
         if (internet == Internet.CONNECTED) {
             if (is_hotspot) return ICON_HOTSPOT;

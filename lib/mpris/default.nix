@@ -1,15 +1,23 @@
 {
   mkAstalPkg,
   pkgs,
-  ...
-}:
-mkAstalPkg {
-  pname = "astal-mpris";
-  src = ./.;
-  packages = [pkgs.gvfs pkgs.json-glib];
+  self,
+}: let
+  inherit (pkgs.stdenv.hostPlatform) system;
+  inherit (self.packages.${system}) quarrel;
+in
+  mkAstalPkg {
+    pname = "astal-mpris";
+    src = ./.;
+    packages = [
+      quarrel
+      pkgs.libsoup_3
+      pkgs.gdk-pixbuf
+      pkgs.json-glib
+    ];
 
-  libname = "mpris";
-  authors = "Aylur";
-  name = "AstalMpris";
-  description = "Control mpris players";
-}
+    libname = "mpris";
+    authors = "Aylur";
+    name = "AstalMpris";
+    description = "Control mpris players";
+  }

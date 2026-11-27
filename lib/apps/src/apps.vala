@@ -7,6 +7,7 @@ public class AstalApps.Apps : Object {
     private string cache_directory;
     private string cache_file;
     private List<Application> _list;
+    private AppInfoMonitor monitor;
     private HashTable<string, int> frequents { get; private set; }
 
     /**
@@ -65,7 +66,8 @@ public class AstalApps.Apps : Object {
         cache_file = cache_directory + "/apps-frequents.json";
         frequents = new HashTable<string, int>(str_hash, str_equal);
 
-        AppInfoMonitor.get().changed.connect(() => {
+        monitor = AppInfoMonitor.get();
+        monitor.changed.connect(() => {
             reload();
         });
 
@@ -191,10 +193,7 @@ public class AstalApps.Apps : Object {
         foreach (var app in arr) {
             if (!show_hidden && !app.should_show()) continue;
 
-            var a = new Application(
-                app.get_id(),
-                frequents.get(app.get_id())
-            );
+            var a = new Application(app.get_id(), frequents.get(app.get_id()));
             a.notify.connect((pspec) => {
                 if (pspec.name != "frequency") return;
 
@@ -210,6 +209,7 @@ public class AstalApps.Apps : Object {
         }
 
         cache();
+        notify_property("list");
     }
 
     private void cache() {
@@ -219,7 +219,8 @@ public class AstalApps.Apps : Object {
         }
 
         try {
-            if (!FileUtils.test(cache_directory, FileTest.EXISTS)) File.new_for_path(cache_directory).make_directory_with_parents(null);
+            if (!FileUtils.test(cache_directory, FileTest.EXISTS))
+                File.new_for_path(cache_directory).make_directory_with_parents(null);
 
             var generator = new Json.Generator();
             generator.set_root(json.end_object().get_root());

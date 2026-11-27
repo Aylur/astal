@@ -1,4 +1,4 @@
-[DBus(name = "org.freedesktop.Notifications")]
+[DBus (name="org.freedesktop.Notifications")]
 internal class AstalNotifd.Daemon : Object {
     public static string name = "notifd";
     public static string vendor = "astal";
@@ -8,11 +8,12 @@ internal class AstalNotifd.Daemon : Object {
 
     private uint n_id = 1;
 
-    private List<weak Notification> notification_list =
-        new List<weak Notification>();
+    private List<weak Notification> notification_list = new List<weak Notification>();
 
-    private HashTable<uint, Notification> notifs =
-        new HashTable<uint, Notification>((i) => i, (a, b) => a == b);
+    private HashTable<uint, Notification> notifs = new HashTable<uint, Notification>(
+        (i) => i,
+        (a, b) => a == b
+    );
 
     public signal void notified(uint id, bool replaced);
 
@@ -32,7 +33,7 @@ internal class AstalNotifd.Daemon : Object {
     public Variant get_notification(uint id) throws Error {
         var n = notifs.get(id);
         if (n == null) {
-            throw new DBusError.INVALID_ARGS("notification does no exist");
+            throw new DBusError.INVALID_ARGS("notification does not exist");
         }
         return n.serialize();
     }
@@ -44,7 +45,7 @@ internal class AstalNotifd.Daemon : Object {
             notification_list = notifs.get_values().copy();
             n.resolved(reason);
             notification_closed(id, reason);
-            write_state();
+            queue_state_flush();
             resolved(id, reason);
         }
     }
@@ -70,7 +71,7 @@ internal class AstalNotifd.Daemon : Object {
     }
 
     // spec
-    [DBus(name = "Notify")]
+    [DBus (name="Notify")]
     public async uint Notify(
         string app_name,
         uint replaces_id,
@@ -106,26 +107,34 @@ internal class AstalNotifd.Daemon : Object {
             summary = summary,
             body = body,
             expire_timeout = timeout,
-            hints = hints,
             time = new DateTime.now_local().to_unix(),
         };
+
+        hints.foreach((name, variant) => {
+            n.set_hint(name, variant);
+        });
+
         foreach (var action in Action.new_list(actions)) {
             n.add_action(action);
         }
 
         add_notification(n);
         notified(id, replaced);
-        write_state();
+        queue_state_flush();
 
         var ignore_timeout = Notifd.settings.get_boolean("ignore-timeout");
 
         if (!ignore_timeout && (n.expire_timeout > 0)) {
-            Timeout.add(n.expire_timeout, () => {
-                if (!ignore_timeout) {
-                    resolve(n.id, ClosedReason.EXPIRED);
-                }
-                return Source.REMOVE;
-            }, Priority.DEFAULT);
+            Timeout.add(
+                n.expire_timeout,
+                () => {
+                    if (!ignore_timeout) {
+                        resolve(n.id, ClosedReason.EXPIRED);
+                    }
+                    return Source.REMOVE;
+                },
+                Priority.DEFAULT
+            );
         }
 
         return id;
@@ -154,7 +163,7 @@ internal class AstalNotifd.Daemon : Object {
     public signal void notification_closed(uint id, uint reason);
     public signal void action_invoked(uint id, string action);
 
-    // TODO: expose though Notifd and let users emit it
+    // TODO: expose through Notifd and let users emit it
     public signal void activation_token(uint id, string token);
 
     // internals
@@ -168,13 +177,15 @@ internal class AstalNotifd.Daemon : Object {
         Bytes data = image.get_child_value(6).get_data_as_bytes();
 
         if (bps != 8) {
-            warning("Can not cache image from %s. %s", app_name,
-                "Currently only RGB images with 8 bits per sample are supported.");
+            warning(
+                "Cannot cache image from %s. %s",
+                app_name,
+                "Currently only RGB images with 8 bits per sample are supported."
+            );
             return null;
         }
 
-        var pixbuf = new Gdk.Pixbuf.from_bytes(
-            data, Gdk.Colorspace.RGB, alpha, bps, w, h, rs);
+        var pixbuf = new Gdk.Pixbuf.from_bytes(data, Gdk.Colorspace.RGB, alpha, bps, w, h, rs);
 
         if (pixbuf == null) return null;
 
@@ -202,26 +213,27 @@ internal class AstalNotifd.Daemon : Object {
         return file_name;
     }
 
+    internal void flush_state() {
+        var av = new VariantType.array(new VariantType("v"));
+        var builder = new VariantBuilder(av);
+
+        foreach (var n in notifs.get_values()) {
+            if (!n.transient) builder.add("v", n.serialize());
+        }
+
+        Notifd.settings.set_value("notifications", builder.end());
+    }
+
     private uint? state_debounce = null;
-    private void write_state() {
+    private void queue_state_flush() {
         if (state_debounce != null) {
             Source.remove(state_debounce);
             state_debounce = null;
         }
 
-        // schedule new one
         state_debounce = GLib.Timeout.add(100, () => {
             state_debounce = null;
-
-            var av = new VariantType.array(new VariantType("v"));
-            var builder = new VariantBuilder(av);
-
-            foreach (var n in notifs.get_values()) {
-                if (!n.transient) builder.add("v", n.serialize());
-            }
-
-            Notifd.settings.set_value("notifications", builder.end());
-
+            flush_state();
             return GLib.Source.REMOVE;
         });
     }

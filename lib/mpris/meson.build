@@ -39,7 +39,8 @@ deps = [
   dependency('glib-2.0'),
   dependency('gio-2.0'),
   dependency('gobject-2.0'),
-  dependency('json-glib-1.0'),
+  dependency('libsoup-3.0'),
+  dependency('gdk-pixbuf-2.0'),
 ]
 
 sources = [config] + files(
@@ -68,6 +69,10 @@ if get_option('lib')
       files('gir.py'),
       '--name', name,
       '--gir', gir_name,
+      '--pkgs', ':'.join(
+        'libsoup-3.0',
+        'gdk-pixbuf-2.0',
+      ),
       '--property', 'Mpris.players',
       sources,
     ],
@@ -105,10 +110,15 @@ if get_option('lib')
 endif
 
 if get_option('cli')
+  cli_deps = deps + [
+    dependency('quarrel-0.1'),
+    dependency('json-glib-1.0'),
+  ]
+
   executable(
     name,
     ['src/cli.vala', sources],
-    dependencies: deps,
+    dependencies: cli_deps,
     install: true,
   )
 endif

@@ -6,26 +6,13 @@
 public class AstalMpris.Player : Object {
     private static string COVER_CACHE = Environment.get_user_cache_dir() + "/astal/mpris";
 
-    private string _busname = "";
     private PlayerProxy? proxy;
     private uint pollid = 0; // periodically notify position
 
     /**
-     * Full dbus nama of this player.
+     * Full dbus name of this player.
      */
-    public string bus_name {
-        get { return _busname; }
-        private set {
-            _busname = value;
-            init_proxy.begin(value, (_, res) => {
-                try {
-                    init_proxy.end(res);
-                } catch (Error error) {
-                    critical(error.message);
-                }
-            });
-        }
-    }
+    public string bus_name { get; construct; }
 
     /**
      * Indicates if [property@AstalMpris.Player:bus_name] is available on dbus.
@@ -285,14 +272,13 @@ public class AstalMpris.Player : Object {
             return;
         }
 
-        shuffle_status = (shuffle_status == Shuffle.ON)
-            ? Shuffle.OFF
-            : Shuffle.ON;
+        shuffle_status = (shuffle_status == Shuffle.ON) ? Shuffle.OFF : Shuffle.ON;
     }
 
     /**
      * The current loop/repeat status.
      */
+    [CCode (notify=false)]
     public Loop loop_status {
         get { return _loop_status; }
         set { _set_loop_status(value); }
@@ -314,6 +300,7 @@ public class AstalMpris.Player : Object {
     /**
      * The current shuffle status.
      */
+    [CCode (notify=false)]
     public Shuffle shuffle_status {
         get { return _shuffle_status; }
         set { _set_shuffle_status(value); }
@@ -333,6 +320,7 @@ public class AstalMpris.Player : Object {
     /**
      * The current playback rate.
      */
+    [CCode (notify=false)]
     public double rate {
         get { return _rate; }
         set { _set_rate(value); }
@@ -341,17 +329,13 @@ public class AstalMpris.Player : Object {
     private double _rate = 0;
     private void _set_rate(double rate) {
         if (check_available()) return;
-        proxy.set.begin(
-            PlayerProxy.NAME,
-            "Rate",
-            new Variant.double(rate),
-            proxy_set_end
-        );
+        proxy.set.begin(PlayerProxy.NAME, "Rate", new Variant.double(rate), proxy_set_end);
     }
 
     /**
      * The current volume level between 0 and 1 or -1 when it is unsupported.
      */
+    [CCode (notify=false)]
     public double volume {
         get { return _volume; }
         set { _set_volume(value); }
@@ -360,18 +344,14 @@ public class AstalMpris.Player : Object {
     private double _volume = -1;
     private void _set_volume(double volume) {
         if (check_available()) return;
-        proxy.set.begin(
-            PlayerProxy.NAME,
-            "Volume",
-            new Variant.double(volume),
-            proxy_set_end
-        );
+        proxy.set.begin(PlayerProxy.NAME, "Volume", new Variant.double(volume), proxy_set_end);
     }
 
     /**
      * The current position of the track in seconds or -1 when it is unsupported.
      * To get a progress percentage simply divide this with [property@AstalMpris.Player:length].
      */
+    [CCode (notify=false)]
     public double position {
         get { return _position; }
         set { _set_position(value); }
@@ -445,7 +425,8 @@ public class AstalMpris.Player : Object {
      * Metadata of this player.
      */
     public Variant metadata {
-        get; private set;
+        get;
+        private set;
         default = new Variant.array(new VariantType("{sv}"), {});
     }
 
@@ -461,7 +442,8 @@ public class AstalMpris.Player : Object {
 
     /**
      * The location of an image representing the track or album.
-     * You might prefer using [property@AstalMpris.Player:cover_art].
+     * You might prefer using [property@AstalMpris.Player:cover_art]
+     * which is guaranteed to be a local file path when `art_url` exists.
      */
     public string art_url { get; private set; default = ""; }
 
@@ -530,13 +512,37 @@ public class AstalMpris.Player : Object {
      * @param name dbus name of the player.
      */
     public Player(string name) {
-        bus_name = name.has_prefix(MediaPlayerProxy.PREFIX)
-            ? name : MediaPlayerProxy.PREFIX + name;
+        var bus_name = name.has_prefix(MediaPlayerProxy.PREFIX)
+            ? name
+            : MediaPlayerProxy.PREFIX + name;
+
+        Object(bus_name: bus_name);
+        init_proxy.begin((_, res) => {
+            try {
+                init_proxy.end(res);
+            } catch (Error error) {
+                critical(error.message);
+            }
+        });
     }
 
-    internal async Player.async(string busname) throws Error {
-        _busname = busname;
-        yield init_proxy(busname);
+    /**
+     * Async version of [ctor@AstalMpris.Player.new] that yields after the player is fully initialized.
+     * Note that if the player is not avaiable on the session bus properties will have empty values.
+     *
+     * @param name dbus name of the player.
+     */
+    public static async Player new_async(string name) throws Error {
+        return yield new Player.internal_new_async(name);
+    }
+
+    private async Player.internal_new_async(string name) throws Error {
+        var bus_name = name.has_prefix(MediaPlayerProxy.PREFIX)
+            ? name
+            : MediaPlayerProxy.PREFIX + name;
+
+        Object(bus_name: bus_name);
+        yield init_proxy();
     }
 
     private void sync(Variant props) {
@@ -659,7 +665,7 @@ public class AstalMpris.Player : Object {
             var _composer = meta.lookup_value("xesam:composer", VariantType.STRING_ARRAY);
             composer = (_composer != null) ? strv_join(_composer, ", ") : "";
 
-            cache_cover.begin(null);
+            load_cover_art.begin(null);
             metadata = meta;
         }
     }
@@ -674,45 +680,98 @@ public class AstalMpris.Player : Object {
         return builder.str;
     }
 
-    private async void cache_cover() {
+    private async void copy_http_image(File target) throws Error {
+        var session = new Soup.Session();
+        var message = new Soup.Message("GET", art_url);
+
+        var bytes = yield session.send_and_read_async(message, Priority.DEFAULT, null);
+
+        yield target.replace_contents_async(
+            bytes.get_data(),
+            null,
+            false,
+            FileCreateFlags.NONE,
+            null,
+            null
+        );
+    }
+
+    private async void copy_image(File target) throws Error {
+        yield File.new_for_uri(art_url).copy_async(
+            target,
+            FileCopyFlags.NONE,
+            Priority.DEFAULT,
+            null,
+            null
+        );
+    }
+
+    private async void copy_base64_image(File target) throws Error {
+        yield target.replace_contents_async(
+            Base64.decode(art_url.substring(art_url.index_of(",") + 1)),
+            null,
+            false,
+            FileCreateFlags.NONE,
+            null,
+            null
+        );
+    }
+
+    private static async bool query_exists(File file) {
+        try {
+            yield file.query_info_async(
+                FileAttribute.STANDARD_TYPE,
+                FileQueryInfoFlags.NONE,
+                Priority.DEFAULT,
+                null
+            );
+
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    private async void load_cover_art() {
         if ((art_url == null) || (art_url == "")) {
             cover_art = "";
             return;
         }
 
-        var file = File.new_for_uri(art_url);
-        if (file.get_path() != null) {
-            cover_art = file.get_path();
+        var source = File.new_for_uri(art_url);
+        if (source.get_path() != null) {
+            cover_art = source.get_path();
             return;
         }
 
-        var path = COVER_CACHE + "/" + Checksum.compute_for_string(ChecksumType.SHA1, art_url, -1);
-        if (FileUtils.test(path, FileTest.EXISTS)) {
-            cover_art = path;
-            return;
-        }
+        var hash = Checksum.compute_for_string(ChecksumType.SHA1, art_url, -1);
+        var target = File.new_build_filename(COVER_CACHE, hash);
 
-        if (!FileUtils.test(COVER_CACHE, FileTest.IS_DIR)) {
-            try {
-                File.new_for_path(COVER_CACHE).make_directory_with_parents(null);
-            } catch (Error err) {
-                critical(err.message);
-                return;
-            }
+        if (yield query_exists(target)) {
+            cover_art = target.get_path();
+            return;
         }
 
         try {
-            yield file.copy_async(
-                File.new_for_path(path),
-                FileCopyFlags.OVERWRITE,
-                Priority.DEFAULT,
-                null,
-                null
-            );
-
-            cover_art = path;
+            File.new_for_path(COVER_CACHE).make_directory_with_parents(null);
+        } catch (IOError.EXISTS err) {
+            // no-op
         } catch (Error err) {
-            critical("Failed to cache cover art with url \"%s\": %s", art_url, err.message);
+            critical(err.message);
+            return;
+        }
+
+        try {
+            if (art_url.has_prefix("http")) {
+                yield copy_http_image(target);
+            } else if (art_url.has_prefix("data:image") && art_url.contains(";base64,")) {
+                yield copy_base64_image(target);
+            } else {
+                yield copy_image(target);
+            }
+            cover_art = target.get_path();
+        } catch (Error err) {
+            critical(@"failed to copy '$art_url': $(err.message)");
         }
     }
 
@@ -742,18 +801,22 @@ public class AstalMpris.Player : Object {
     }
 
     private void init_position_poll() {
-        pollid = Timeout.add_seconds(1, () => {
-            if (!available) {
-                pollid = 0;
-                return Source.REMOVE;
-            }
+        pollid = Timeout.add_seconds(
+            1,
+            () => {
+                if (!available) {
+                    pollid = 0;
+                    return Source.REMOVE;
+                }
 
-            if (playback_status == PlaybackStatus.PLAYING) {
-                check_position.begin(null);
-            }
+                if (playback_status == PlaybackStatus.PLAYING) {
+                    check_position.begin(null);
+                }
 
-            return Source.CONTINUE;
-        }, Priority.DEFAULT);
+                return Source.CONTINUE;
+            },
+            Priority.DEFAULT
+        );
     }
 
     private async void on_appeared() {
@@ -761,7 +824,7 @@ public class AstalMpris.Player : Object {
             sync(yield proxy.get_all(MediaPlayerProxy.NAME));
             sync(yield proxy.get_all(PlayerProxy.NAME));
             yield check_position();
-            yield cache_cover();
+            yield load_cover_art();
             available = true;
             init_position_poll();
         } catch (Error error) {
@@ -769,10 +832,10 @@ public class AstalMpris.Player : Object {
         }
     }
 
-    private async void init_proxy(string busname) throws Error {
+    private async void init_proxy() throws Error {
         if (proxy != null) return;
 
-        proxy = yield PlayerProxy.new(busname);
+        proxy = yield PlayerProxy.new(bus_name);
 
         if (proxy.g_name_owner != null) {
             yield on_appeared();
@@ -803,5 +866,6 @@ public class AstalMpris.Player : Object {
             Source.remove(pollid);
             pollid = 0;
         }
+        proxy = null;
     }
 }

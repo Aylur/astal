@@ -1,4 +1,8 @@
 {
+  inputs = {
+    nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
+  };
+
   outputs = {
     self,
     nixpkgs,
@@ -13,7 +17,6 @@
           mkAstalPkg = import ./nix/mkAstalPkg.nix pkgs;
         };
     in {
-      default = self.packages.${system}.io;
       docs = import ./docs {inherit self pkgs;};
 
       io = mkPkg ./lib/astal/io;
@@ -23,9 +26,11 @@
       auth = mkPkg ./lib/auth;
       battery = mkPkg ./lib/battery;
       bluetooth = mkPkg ./lib/bluetooth;
+      brightness = mkPkg ./lib/brightness;
       cava = mkPkg ./lib/cava;
       greet = mkPkg ./lib/greet;
       hyprland = mkPkg ./lib/hyprland;
+      idle-notify = mkPkg ./lib/idle-notify;
       mpris = mkPkg ./lib/mpris;
       network = mkPkg ./lib/network;
       notifd = mkPkg ./lib/notifd;
@@ -34,7 +39,9 @@
       river = mkPkg ./lib/river;
       tray = mkPkg ./lib/tray;
       wireplumber = mkPkg ./lib/wireplumber;
-      wl = mkPkg ./lib/wl;
+      wl = mkPkg ./lib/wl/wl;
+      wl4 = mkPkg ./lib/wl/wl4;
+      workspace = mkPkg ./lib/workspace;
     });
 
     devShells = forAllSystems (system:
@@ -42,9 +49,5 @@
         inherit self;
         pkgs = nixpkgs.legacyPackages.${system};
       });
-  };
-
-  inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
   };
 }
