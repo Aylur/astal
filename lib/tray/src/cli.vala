@@ -16,25 +16,25 @@ const OptionEntry[] options = {
 };
 
 int main(string[] argv) {
+    var opts = new OptionContext();
     try {
-        var opts = new OptionContext();
         opts.add_main_entries(options, null);
         opts.set_help_enabled(true);
         opts.set_ignore_unknown_options(false);
         opts.parse(ref argv);
     } catch (OptionError err) {
-        printerr(err.message);
+        printerr("%s\n", err.message);
         return 1;
     }
 
     if (version) {
-        print(AstalTray.VERSION);
+        print("%s\n", AstalTray.VERSION);
         return 0;
     }
 
     if (daemonize) {
         var loop = new MainLoop();
-        var tray = new AstalTray.Tray();
+        var tray = AstalTray.get_default();
 
         tray.item_added.connect((id) => {
             AstalTray.TrayItem item = tray.get_item(id);
@@ -62,7 +62,9 @@ int main(string[] argv) {
         });
 
         loop.run();
+        return 0;
     }
 
+    print("%s", opts.get_help(true, null));
     return 0;
 }
