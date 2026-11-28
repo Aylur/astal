@@ -363,7 +363,7 @@ namespace AstalTray {
                 ) {
                     gicon = new GLib.FileIcon(GLib.File.new_for_path(icon_name));
                 } else if ((icon_theme_path != null) && (icon_theme_path != "")) {
-                    string path = find_icon_in_theme(icon_name, icon_theme_path);
+                    string? path = lookup_icon_in_theme(icon_name, icon_theme_path);
                     if (path != null) {
                         gicon = new GLib.FileIcon(GLib.File.new_for_path(path));
                     } else {
@@ -663,43 +663,13 @@ namespace AstalTray {
             }
         }
 
-        private string? find_icon_in_theme(string icon_name, string theme_path) {
-            if (
-                (icon_name == null) ||
-                (theme_path == null) ||
-                (icon_name == "") ||
-                (theme_path == "")
-            ) {
-                return null;
+        private IconThemeIndex? theme_index;
+
+        private string? lookup_icon_in_theme(string icon_name, string theme_path) {
+            if (theme_index == null || theme_index.theme_path != theme_path) {
+                theme_index = IconThemeIndex.get_for_path(theme_path);
             }
-
-            try {
-                Dir dir = Dir.open(theme_path, 0);
-                string? name = null;
-
-                while ((name = dir.read_name()) != null) {
-                    var path = Path.build_filename(theme_path, name);
-
-                    if (FileUtils.test(path, FileTest.IS_DIR)) {
-                        string? icon = find_icon_in_theme(icon_name, path);
-                        if (icon != null) {
-                            return icon;
-                        } else {
-                            continue;
-                        }
-                    }
-
-                    int dot_index = name.last_index_of(".");
-                    if (dot_index != -1) {
-                        name = name.substring(0, dot_index);
-                    }
-
-                    if (name == icon_name) return path;
-                }
-            } catch (FileError err) {
-                return null;
-            }
-            return null;
+            return theme_index.lookup(icon_name);
         }
 
         private Gdk.Pixbuf? _get_icon_pixbuf() {

@@ -45,6 +45,7 @@ deps = [
 ]
 
 sources = [config] + files(
+  'src/icon-theme-lookup.vala',
   'src/tray-item.vala',
   'src/tray.vala',
   'src/watcher.vala',
