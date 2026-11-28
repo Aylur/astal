@@ -1,7 +1,13 @@
 namespace AstalTray {
+    /**
+     * An icon image sent by a tray app.
+     */
     public struct Pixmap {
+        /** Width of the image in pixels. */
         int width;
+        /** Height of the image in pixels. */
         int height;
+        /** Image data in ARGB32 format, in network byte order. */
         uint8[] bytes;
 
         internal static Pixmap from_variant(GLib.Variant variant) {
@@ -32,10 +38,17 @@ namespace AstalTray {
         }
     }
 
+    /**
+     * The tooltip of a tray item.
+     */
     public struct Tooltip {
+        /** Name of the tooltip icon, may be empty. */
         string icon_name;
+        /** Images of the tooltip icon, used if there is no icon name. */
         Pixmap[] icon;
+        /** Title of the tooltip. */
         string title;
+        /** Description of the tooltip, may contain markup. */
         string description;
 
         internal static Tooltip from_variant(GLib.Variant variant) {
@@ -56,20 +69,28 @@ namespace AstalTray {
         }
     }
 
+    /**
+     * The kind of app a tray item belongs to.
+     */
     [DBus (use_string_marshalling=true)]
     public enum Category {
+        /** A regular application, the default. */
         [DBus (value="ApplicationStatus"), Description (nick="ApplicationStatus")]
         APPLICATION,
 
+        /** A communication app, like a messenger or mail client. */
         [DBus (value="Communications"), Description (nick="Communications")]
         COMMUNICATIONS,
 
+        /** A system service, like a disk indexer. */
         [DBus (value="SystemServices"), Description (nick="SystemServices")]
         SYSTEM,
 
+        /** Hardware status, like battery or network. */
         [DBus (value="Hardware"), Description (nick="Hardware")]
         HARDWARE;
 
+        /** The name of this category as used by the StatusNotifierItem spec. */
         public string to_nick() {
             var enumc = (EnumClass)typeof(Category).class_ref();
             unowned var eval = enumc.get_value(this);
@@ -79,17 +100,24 @@ namespace AstalTray {
         public static extern Category from_string(string value) throws Error;
     }
 
+    /**
+     * The status of a tray item.
+     */
     [DBus (use_string_marshalling=true)]
     public enum Status {
+        /** The item is not important right now and may be hidden. */
         [DBus (value="Passive"), Description (nick="Passive")]
         PASSIVE,
 
+        /** The item is active and should be shown. */
         [DBus (value="Active"), Description (nick="Active")]
         ACTIVE,
 
+        /** The item needs the attention of the user. */
         [DBus (value="NeedsAttention"), Description (nick="NeedsAttention")]
         NEEDS_ATTENTION;
 
+        /** The name of this status as used by the StatusNotifierItem spec. */
         public string to_nick() {
             var enumc = (EnumClass)typeof(Status).class_ref();
             unowned var eval = enumc.get_value(this);
@@ -129,6 +157,11 @@ namespace AstalTray {
         public signal void NewStatus(string status);
     }
 
+    /**
+     * An item in the system tray, as registered by an app through the
+     * [[https://www.freedesktop.org/wiki/Specifications/StatusNotifierItem/|StatusNotifierItem]]
+     * protocol.
+     */
     public class TrayItem : Object {
         private IItem proxy;
         private uint update_source = 0;
@@ -258,7 +291,13 @@ namespace AstalTray {
             }
         }
 
+        /** Emitted after the properties of the item were updated. */
         public signal void changed();
+
+        /**
+         * Emitted once the item has fetched its properties. Items are only
+         * added to [class@AstalTray.Tray] after this.
+         */
         public signal void ready();
 
         private string service;
@@ -744,6 +783,7 @@ namespace AstalTray {
             );
         }
 
+        /** A JSON representation of the item, as printed by the `astal-tray` CLI. */
         public string to_json_string() {
             var generator = new Json.Generator();
             generator.set_root(to_json());

@@ -22,6 +22,11 @@ namespace AstalTray {
         return Tray.get_default();
     }
 
+    /**
+     * The system tray. It acts as the StatusNotifierWatcher if no other process
+     * does, and as a StatusNotifierHost, and keeps track of the registered
+     * [class@AstalTray.TrayItem]s.
+     */
     public class Tray : Object {
         private static Tray? instance;
 
