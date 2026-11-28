@@ -578,8 +578,8 @@ namespace AstalTray {
                         var new_icon_name = prop_value.get_string();
                         if (IconName != new_icon_name) {
                             IconName = new_icon_name;
-                            notify_property("icon-name");
                             update_gicon();
+                            notify_property("icon-name");
                         }
                         break;
                     }
