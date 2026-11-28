@@ -74,18 +74,14 @@ namespace AstalTray {
 
         construct {
             this._items_store = new ListStore(typeof(TrayItem));
-            try {
-                Bus.own_name(
-                    BusType.SESSION,
-                    "org.kde.StatusNotifierWatcher",
-                    BusNameOwnerFlags.NONE,
-                    start_watcher,
-                    stop_host,
-                    start_host
-                );
-            } catch (Error err) {
-                critical(err.message);
-            }
+            Bus.own_name(
+                BusType.SESSION,
+                "org.kde.StatusNotifierWatcher",
+                BusNameOwnerFlags.NONE,
+                start_watcher,
+                stop_host,
+                start_host
+            );
         }
 
         private void start_watcher(DBusConnection conn) {

@@ -42,27 +42,15 @@ namespace AstalTray {
             Tooltip tooltip = Tooltip();
 
             string icon_name;
-            GLib.VariantIter iter;
+            GLib.Variant icons;
             string title;
             string description;
 
-            variant.get("(sa(iiay)ss)", out icon_name, out iter, out title, out description);
+            variant.get("(s@a(iiay)ss)", out icon_name, out icons, out title, out description);
             tooltip.icon_name = icon_name;
+            tooltip.icon = Pixmap.array_from_variant(icons);
             tooltip.title = title;
             tooltip.description = description;
-
-            int x, y;
-            uint8[] data;
-            GLib.Variant child;
-
-            Pixmap[] icons = new Pixmap[0];
-
-            while ((child = iter.next_value()) != null) {
-                Pixmap pm = Pixmap.from_variant(child);
-                icons += pm;
-            }
-
-            tooltip.icon = icons;
 
             return tooltip;
         }
