@@ -143,7 +143,13 @@ namespace AstalTray {
             }
         }
 
-        private void on_item_register(string service) {
+        // some watchers omit the default path
+        private static string normalize_service(string service) {
+            return service.contains("/") ? service : service + "/StatusNotifierItem";
+        }
+
+        private void on_item_register(string registered) {
+            var service = normalize_service(registered);
             if (_items.contains(service)) return;
 
             var parts = service.split("/", 2);
@@ -167,7 +173,8 @@ namespace AstalTray {
             });
         }
 
-        private void on_item_unregister(string service) {
+        private void on_item_unregister(string unregistered) {
+            var service = normalize_service(unregistered);
             if (_pending_items.contains(service)) {
                 _pending_items.remove(service);
                 return;
