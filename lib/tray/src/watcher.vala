@@ -1,15 +1,16 @@
 namespace AstalTray {
     [DBus (name="org.kde.StatusNotifierWatcher")]
     internal class StatusNotifierWatcher : Object {
-        private HashTable<string, string> _items = new HashTable<string, string>(
-            str_hash,
-            str_equal
-        );
+        private GenericSet<string> _items = new GenericSet<string>(str_hash, str_equal);
         private uint noc_signal_id;
         private DBusConnection bus;
 
         public string[] RegisteredStatusNotifierItems {
-            owned get { return _items.get_values_as_ptr_array().data; }
+            owned get {
+                string[] items = {};
+                _items.foreach((item) => items += item);
+                return items;
+            }
         }
         public bool IsStatusNotifierHostRegistered { get; default = true; }
         public int ProtocolVersion { get; default = 0; }
@@ -34,9 +35,16 @@ namespace AstalTray {
                         string new_owner = null;
                         string old_owner = null;
                         parameters.get("(sss)", &name, &old_owner, &new_owner);
-                        if ((new_owner == "") && _items.contains(name)) {
-                            string full_path = _items.take(name);
-                            StatusNotifierItemUnregistered(full_path);
+                        if (new_owner != "") return;
+
+                        var prefix = name + "/";
+                        string[] removed = {};
+                        _items.foreach((item) => {
+                            if (item.has_prefix(prefix)) removed += item;
+                        });
+                        foreach (var item in removed) {
+                            _items.remove(item);
+                            StatusNotifierItemUnregistered(item);
                         }
                     }
                 );
@@ -63,7 +71,7 @@ namespace AstalTray {
                 path = "/StatusNotifierItem";
             }
 
-            _items.set(busName, busName + path);
+            _items.add(busName + path);
             StatusNotifierItemRegistered(busName + path);
         }
 
