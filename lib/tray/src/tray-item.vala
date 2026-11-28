@@ -272,22 +272,73 @@ namespace AstalTray {
         public signal void changed();
         public signal void ready();
 
+        private string service;
+        private string path;
+
         internal TrayItem(string service, string path) {
             item_id = service + path;
-            setup_proxy.begin(service, path, (_, res) => setup_proxy.end(res));
+            this.service = service;
+            this.path = path;
         }
 
-        private async void setup_proxy(string service, string path) {
+        private bool is_ready = false;
+
+        // returns false if the item should be dropped. An item that is still
+        // not ready after the retries stays pending, and becomes ready with
+        // the first fetch that succeeds after a signal or a re-registration.
+        internal async bool setup() {
             try {
                 proxy = yield Bus.get_proxy(BusType.SESSION, service, path);
-
-                proxy.g_signal.connect(handle_signal);
-
-                yield refresh_all_properties();
-                ready();
             } catch (Error err) {
-                critical(err.message);
+                warning("cannot set up tray item %s: %s", item_id, err.message);
+                return false;
             }
+
+            // connect before the first fetch, so changes made while it runs are not lost
+            proxy.g_signal.connect(handle_signal);
+
+            // some apps register the item before they export it
+            uint delay = SETUP_RETRY_INITIAL_DELAY;
+            for (int attempt = 0;; attempt++) {
+                try {
+                    yield fetch_all_properties();
+                    return true;
+                } catch (Error err) {
+                    if (is_ready) return true;
+
+                    if (
+                        err is DBusError.SERVICE_UNKNOWN ||
+                        err is DBusError.NAME_HAS_NO_OWNER ||
+                        proxy.g_name_owner == null
+                    ) {
+                        proxy.g_signal.disconnect(handle_signal);
+                        warning("cannot set up tray item %s: %s", item_id, err.message);
+                        return false;
+                    }
+
+                    if (attempt >= SETUP_RETRIES) {
+                        debug("tray item %s is still not ready: %s", item_id, err.message);
+                        return true;
+                    }
+                    debug("tray item %s is not ready yet: %s", item_id, err.message);
+                }
+
+                yield wait(delay);
+                if (is_ready) return true;
+                delay = uint.min(delay * 2, SETUP_RETRY_MAX_DELAY);
+            }
+        }
+
+        private const int SETUP_RETRIES = 9;
+        private const uint SETUP_RETRY_INITIAL_DELAY = 100;
+        private const uint SETUP_RETRY_MAX_DELAY = 5000;
+
+        private async void wait(uint ms) {
+            Timeout.add(ms, () => {
+                wait.callback();
+                return Source.REMOVE;
+            });
+            yield;
         }
 
         private void update_gicon() {
@@ -492,34 +543,43 @@ namespace AstalTray {
         }
 
         private async void refresh_all_properties() {
-            this.freeze_notify();
             try {
-                Variant parameters = yield proxy.g_connection.call(
-                    proxy.g_name,
-                    proxy.g_object_path,
-                    "org.freedesktop.DBus.Properties",
-                    "GetAll",
-                    new Variant("(s)", proxy.g_interface_name),
-                    new VariantType("(a{sv})"),
-                    DBusCallFlags.NONE,
-                    -1,
-                    null
-                );
-
-                VariantIter prop_iter;
-                parameters.get("(a{sv})", out prop_iter);
-
-                string prop_key;
-                Variant prop_value;
-
-                while (prop_iter.next("{sv}", out prop_key, out prop_value)) {
-                    set_dbus_property(prop_key, prop_value);
-                }
+                yield fetch_all_properties();
             } catch (Error e) {
-                // silently ignode
+                // silently ignore
+            }
+        }
+
+        private async void fetch_all_properties() throws Error {
+            Variant parameters = yield proxy.g_connection.call(
+                proxy.g_name,
+                proxy.g_object_path,
+                "org.freedesktop.DBus.Properties",
+                "GetAll",
+                new Variant("(s)", proxy.g_interface_name),
+                new VariantType("(a{sv})"),
+                DBusCallFlags.NONE,
+                -1,
+                null
+            );
+
+            VariantIter prop_iter;
+            parameters.get("(a{sv})", out prop_iter);
+
+            string prop_key;
+            Variant prop_value;
+
+            this.freeze_notify();
+            while (prop_iter.next("{sv}", out prop_key, out prop_value)) {
+                set_dbus_property(prop_key, prop_value);
             }
             this.thaw_notify();
             this.changed();
+
+            if (!is_ready) {
+                is_ready = true;
+                ready();
+            }
         }
 
         /**

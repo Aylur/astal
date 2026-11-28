@@ -149,14 +149,21 @@ namespace AstalTray {
             var parts = service.split("/", 2);
             TrayItem item = new TrayItem(parts[0], "/" + parts[1]);
             _pending_items.set(service, item);
-            item.ready.connect((item) => {
-                if (!_pending_items.contains(service)) {
-                    return;
-                }
+            item.ready.connect((ready_item) => {
+                if (_pending_items.get(service) != ready_item) return;
+
                 _pending_items.remove(service);
-                _items.set(service, item);
-                _items_store.append(item);
+                _items.set(service, ready_item);
+                _items_store.append(ready_item);
                 item_added(service);
+            });
+            // capturing item here would create a reference cycle
+            item.setup.begin((obj, res) => {
+                var setup_item = (TrayItem)obj;
+                if (setup_item.setup.end(res)) return;
+                if (_pending_items.get(service) != setup_item) return;
+
+                _pending_items.remove(service);
             });
         }
 
