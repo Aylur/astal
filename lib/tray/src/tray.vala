@@ -113,12 +113,14 @@ namespace AstalTray {
 
         private void reset_items() {
             _pending_items.remove_all();
-            _items.foreach((service, _) => {
-                item_removed(service);
-            });
-
+            string[] removed = {};
+            _items.foreach((service, _) => removed += service);
             _items.remove_all();
             _items_store.remove_all();
+
+            foreach (var service in removed) {
+                item_removed(service);
+            }
         }
 
         private void start_host() {
