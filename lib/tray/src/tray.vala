@@ -80,11 +80,7 @@ namespace AstalTray {
                     "org.kde.StatusNotifierWatcher",
                     BusNameOwnerFlags.NONE,
                     start_watcher,
-                    () => {
-                        if (proxy != null) {
-                            proxy = null;
-                        }
-                    },
+                    stop_host,
                     start_host
                 );
             } catch (Error err) {
@@ -103,6 +99,28 @@ namespace AstalTray {
             }
         }
 
+        private void stop_host() {
+            if (proxy == null) return;
+
+            SignalHandler.disconnect_by_data(proxy, this);
+            proxy = null;
+
+            reset_items();
+            foreach (string item in watcher.RegisteredStatusNotifierItems) {
+                on_item_register(item);
+            }
+        }
+
+        private void reset_items() {
+            _pending_items.remove_all();
+            _items.foreach((service, _) => {
+                item_removed(service);
+            });
+
+            _items.remove_all();
+            _items_store.remove_all();
+        }
+
         private void start_host() {
             if (proxy != null) return;
 
@@ -117,21 +135,13 @@ namespace AstalTray {
                 proxy.StatusNotifierItemUnregistered.connect(on_item_unregister);
 
                 proxy.notify["g-name-owner"].connect(() => {
-                    _items.foreach((service, _) => {
-                        item_removed(service);
-                    });
+                    // stop_host picks up the items if we acquire the watcher name
+                    if (((DBusProxy)proxy).g_name_owner == null)
+                        return;
 
-                    _items.remove_all();
-                    _items_store.remove_all();
-
-                    if (proxy != null) {
-                        foreach (string item in proxy.RegisteredStatusNotifierItems) {
-                            on_item_register(item);
-                        }
-                    } else {
-                        foreach (string item in watcher.RegisteredStatusNotifierItems) {
-                            on_item_register(item);
-                        }
+                    reset_items();
+                    foreach (string item in proxy.RegisteredStatusNotifierItems) {
+                        on_item_register(item);
                     }
                 });
 
@@ -151,6 +161,11 @@ namespace AstalTray {
         private void on_item_register(string registered) {
             var service = normalize_service(registered);
             if (_items.contains(service)) return;
+            var pending = _pending_items.lookup(service);
+            if (pending != null) {
+                pending.retry_setup();
+                return;
+            }
 
             var parts = service.split("/", 2);
             TrayItem item = new TrayItem(parts[0], "/" + parts[1]);
@@ -162,6 +177,14 @@ namespace AstalTray {
                 _items.set(service, ready_item);
                 _items_store.append(ready_item);
                 item_added(service);
+            });
+            item.vanished.connect((vanished_item) => {
+                if (
+                    _pending_items.get(service) == vanished_item ||
+                    _items.get(service) == vanished_item
+                ) {
+                    on_item_unregister(service);
+                }
             });
             // capturing item here would create a reference cycle
             item.setup.begin((obj, res) => {

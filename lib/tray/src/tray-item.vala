@@ -296,6 +296,7 @@ namespace AstalTray {
 
             // connect before the first fetch, so changes made while it runs are not lost
             proxy.g_signal.connect(handle_signal);
+            proxy.notify["g-name-owner"].connect(on_name_owner_changed);
 
             // some apps register the item before they export it
             uint delay = SETUP_RETRY_INITIAL_DELAY;
@@ -312,6 +313,7 @@ namespace AstalTray {
                         proxy.g_name_owner == null
                     ) {
                         proxy.g_signal.disconnect(handle_signal);
+                        proxy.notify["g-name-owner"].disconnect(on_name_owner_changed);
                         warning("cannot set up tray item %s: %s", item_id, err.message);
                         return false;
                     }
@@ -339,6 +341,18 @@ namespace AstalTray {
                 return Source.REMOVE;
             });
             yield;
+        }
+
+        internal signal void vanished();
+
+        // fetches the properties again if the item is still pending
+        internal void retry_setup() {
+            if (is_ready || proxy == null) return;
+            refresh_all_properties.begin();
+        }
+
+        private void on_name_owner_changed() {
+            if (proxy.g_name_owner == null) vanished();
         }
 
         private void update_gicon() {
