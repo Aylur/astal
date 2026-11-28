@@ -326,7 +326,46 @@ namespace AstalTray {
             });
         }
 
+        private static string? expected_property_type(string prop_name) {
+            switch (prop_name) {
+                case "Category":
+                case "Id":
+                case "Title":
+                case "Status":
+                case "IconThemePath":
+                case "IconName":
+                case "AttentionIconName":
+                case "OverlayIconName":
+                    return "s";
+                case "ItemIsMenu":
+                    return "b";
+                case "Menu":
+                    return "o";
+                case "ToolTip":
+                    return "(sa(iiay)ss)";
+                case "IconPixmap":
+                case "AttentionIconPixmap":
+                case "OverlayIconPixmap":
+                    return "a(iiay)";
+                default:
+                    return null;
+            }
+        }
+
         private void set_dbus_property(string prop_name, Variant prop_value) {
+            var expected = expected_property_type(prop_name);
+            if (expected == null) return;
+            if (!prop_value.is_of_type(new VariantType(expected))) {
+                debug(
+                    "%s: ignoring property %s of type %s, expected %s",
+                    item_id,
+                    prop_name,
+                    prop_value.get_type_string(),
+                    expected
+                );
+                return;
+            }
+
             try {
                 switch (prop_name) {
                     case "Category": {
@@ -378,7 +417,6 @@ namespace AstalTray {
                         break;
                     }
                     case "Menu": {
-                        if (!prop_value.is_of_type(VariantType.OBJECT_PATH)) break;
                         var new_menu_path = (ObjectPath)prop_value.get_string();
                         if (new_menu_path != menu_path) {
                             menu_path = new_menu_path;
