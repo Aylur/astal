@@ -288,7 +288,12 @@ namespace AstalTray {
         // the first fetch that succeeds after a signal or a re-registration.
         internal async bool setup() {
             try {
-                proxy = yield Bus.get_proxy(BusType.SESSION, service, path);
+                proxy = yield Bus.get_proxy(
+                    BusType.SESSION,
+                    service,
+                    path,
+                    DBusProxyFlags.DO_NOT_LOAD_PROPERTIES
+                );
             } catch (Error err) {
                 warning("cannot set up tray item %s: %s", item_id, err.message);
                 return false;
