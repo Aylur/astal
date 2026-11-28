@@ -216,9 +216,9 @@ namespace AstalTray {
         }
 
         /**
-         * gets the TrayItem with the given item-id.
+         * gets the TrayItem with the given item-id, or null if there is none.
          */
-        public TrayItem get_item(string item_id) {
+        public TrayItem? get_item(string item_id) {
             return _items.get(item_id);
         }
     }

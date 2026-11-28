@@ -146,7 +146,7 @@ namespace AstalTray {
         private bool needs_update = false;
 
         /** The Title of the TrayItem */
-        public string title { get; private set; }
+        public string? title { get; private set; }
 
         /** The category this item belongs to */
         public Category category { get; private set; }
@@ -188,7 +188,7 @@ namespace AstalTray {
         }
 
         /** the id of the item. This id is specified by the tray app.*/
-        public string id { get; private set; }
+        public string? id { get; private set; }
 
         /**
          * If set, this only supports the menu, so showing the menu should be prefered
@@ -201,7 +201,7 @@ namespace AstalTray {
          * It is recommended to use the [property@AstalTray.TrayItem:gicon] property,
          * which does the icon lookups for you.
          */
-        public string icon_theme_path { get; private set; }
+        public string? icon_theme_path { get; private set; }
 
         // icon properties from the dbus for internal use only
         private string IconName;
@@ -217,7 +217,7 @@ namespace AstalTray {
          * It is recommended to use the [property@AstalTray.TrayItem:gicon] property,
          * which does the icon lookups for you.
          */
-        public string icon_name {
+        public string? icon_name {
             owned get {
                 return status == Status.NEEDS_ATTENTION ? AttentionIconName : IconName;
             }
@@ -228,7 +228,7 @@ namespace AstalTray {
          * It is recommended to use the [property@AstalTray.TrayItem:gicon] property,
          * which does the icon lookups for you.
          */
-        public Gdk.Pixbuf icon_pixbuf { owned get { return _get_icon_pixbuf(); } }
+        public Gdk.Pixbuf? icon_pixbuf { owned get { return _get_icon_pixbuf(); } }
 
         /**
          * Contains the items icon. This property is intended to be used with the gicon property
@@ -236,13 +236,13 @@ namespace AstalTray {
          * This property unifies the [property@AstalTray.TrayItem:icon-name],
          * [property@AstalTray.TrayItem:icon-theme-path] and [property@AstalTray.TrayItem:icon-pixbuf] properties.
          */
-        public GLib.Icon gicon { get; private set; }
+        public GLib.Icon? gicon { get; private set; }
 
         /** The id of the item used to uniquely identify the TrayItems by this lib.*/
         public string item_id { get; private set; }
 
         /** The object path to the dbusmenu */
-        public ObjectPath menu_path { get; private set; }
+        public ObjectPath? menu_path { get; private set; }
 
         private DBusMenu.Importer menu_importer;
 
