@@ -357,7 +357,10 @@ namespace AstalTray {
 
         private void update_gicon() {
             if ((icon_name != null) && (icon_name != "")) {
-                if (GLib.FileUtils.test(icon_name, GLib.FileTest.EXISTS)) {
+                if (
+                    GLib.Path.is_absolute(icon_name) &&
+                    GLib.FileUtils.test(icon_name, GLib.FileTest.EXISTS)
+                ) {
                     gicon = new GLib.FileIcon(GLib.File.new_for_path(icon_name));
                 } else if ((icon_theme_path != null) && (icon_theme_path != "")) {
                     string path = find_icon_in_theme(icon_name, icon_theme_path);
