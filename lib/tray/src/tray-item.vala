@@ -394,11 +394,18 @@ namespace AstalTray {
                         if (status != new_status) {
                             status = new_status;
                             update_gicon();
+                            notify_property("icon-name");
+                            notify_property("icon-pixbuf");
                         }
                         break;
                     }
                     case "ToolTip": {
+                        var old_markup = tooltip_markup;
                         tooltip = Tooltip.from_variant(prop_value);
+                        if (tooltip_markup != old_markup) {
+                            notify_property("tooltip-markup");
+                            notify_property("tooltip-text");
+                        }
                         break;
                     }
                     case "IconThemePath": {
@@ -471,15 +478,11 @@ namespace AstalTray {
                         var new_overlay_icon_name = prop_value.get_string();
                         if (OverlayIconName != new_overlay_icon_name) {
                             OverlayIconName = new_overlay_icon_name;
-                            update_gicon();
-                            notify_property("icon-name");
                         }
                         break;
                     }
                     case "OverlayIconPixmap": {
                         OverlayIconPixmap = Pixmap.array_from_variant(prop_value);
-                        update_gicon();
-                        notify_property("icon-pixbuf");
                         break;
                     }
                 }
