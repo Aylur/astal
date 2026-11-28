@@ -112,9 +112,13 @@ namespace AstalTray {
         }
 
         private void reset_items() {
+            _pending_items.foreach((_, item) => item.detach());
             _pending_items.remove_all();
             string[] removed = {};
-            _items.foreach((service, _) => removed += service);
+            _items.foreach((service, item) => {
+                item.detach();
+                removed += service;
+            });
             _items.remove_all();
             _items_store.remove_all();
 
@@ -200,7 +204,9 @@ namespace AstalTray {
 
         private void on_item_unregister(string unregistered) {
             var service = normalize_service(unregistered);
-            if (_pending_items.contains(service)) {
+            var pending = _pending_items.lookup(service);
+            if (pending != null) {
+                pending.detach();
                 _pending_items.remove(service);
                 return;
             }
@@ -210,6 +216,7 @@ namespace AstalTray {
             }
             uint pos;
             if (!_items_store.find(item, out pos)) return;
+            item.detach();
             _items.remove(service);
             _items_store.remove(pos);
             item_removed(service);

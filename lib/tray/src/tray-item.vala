@@ -143,7 +143,8 @@ namespace AstalTray {
 
     public class TrayItem : Object {
         private IItem proxy;
-        private bool needs_update = false;
+        private uint update_source = 0;
+        private bool detached = false;
 
         /** The Title of the TrayItem */
         public string? title { get; private set; }
@@ -244,7 +245,7 @@ namespace AstalTray {
         /** The object path to the dbusmenu */
         public ObjectPath? menu_path { get; private set; }
 
-        private DBusMenu.Importer menu_importer;
+        private DBusMenu.Importer? menu_importer;
 
         /**
          * The MenuModel describing the menu for this TrayItem to be used with a MenuButton or PopoverMenu.
@@ -299,6 +300,8 @@ namespace AstalTray {
                 return false;
             }
 
+            if (detached) return false;
+
             // connect before the first fetch, so changes made while it runs are not lost
             proxy.g_signal.connect(handle_signal);
             proxy.notify["g-name-owner"].connect(on_name_owner_changed);
@@ -308,8 +311,10 @@ namespace AstalTray {
             for (int attempt = 0;; attempt++) {
                 try {
                     yield fetch_all_properties();
-                    return true;
+                    return !detached;
                 } catch (Error err) {
+                    if (detached) return false;
+
                     if (is_ready) return true;
 
                     if (
@@ -317,9 +322,8 @@ namespace AstalTray {
                         err is DBusError.NAME_HAS_NO_OWNER ||
                         proxy.g_name_owner == null
                     ) {
-                        proxy.g_signal.disconnect(handle_signal);
-                        proxy.notify["g-name-owner"].disconnect(on_name_owner_changed);
                         warning("cannot set up tray item %s: %s", item_id, err.message);
+                        detach();
                         return false;
                     }
 
@@ -331,6 +335,7 @@ namespace AstalTray {
                 }
 
                 yield wait(delay);
+                if (detached) return false;
                 if (is_ready) return true;
                 delay = uint.min(delay * 2, SETUP_RETRY_MAX_DELAY);
             }
@@ -352,12 +357,13 @@ namespace AstalTray {
 
         // fetches the properties again if the item is still pending
         internal void retry_setup() {
-            if (is_ready || proxy == null) return;
+            if (detached || is_ready || proxy == null) return;
             refresh_all_properties.begin();
         }
 
         private void on_name_owner_changed() {
-            if (proxy.g_name_owner == null) vanished();
+            if (detached || proxy.g_name_owner != null) return;
+            vanished();
         }
 
         private void update_gicon() {
@@ -391,12 +397,42 @@ namespace AstalTray {
             string signal_name,
             Variant parameters
         ) {
-            if (needs_update) return;
-            needs_update = true;
-            GLib.Timeout.add_once(10, () => {
-                needs_update = false;
+            if (update_source != 0) return;
+            update_source = GLib.Timeout.add_once(10, () => {
+                update_source = 0;
                 refresh_all_properties.begin();
             });
+        }
+
+        internal void detach() {
+            detached = true;
+            if (update_source != 0) {
+                Source.remove(update_source);
+                update_source = 0;
+            }
+            if (proxy != null) {
+                proxy.g_signal.disconnect(handle_signal);
+                proxy.notify["g-name-owner"].disconnect(on_name_owner_changed);
+            }
+            set_menu_importer(null);
+        }
+
+        private void set_menu_importer(DBusMenu.Importer? importer) {
+            if (menu_importer == importer) return;
+            bool had_importer = menu_importer != null;
+            if (menu_importer != null) {
+                menu_importer.notify["model"].disconnect(on_menu_model_changed);
+            }
+            menu_importer = importer;
+            if (menu_importer != null) {
+                menu_importer.notify["model"].connect(on_menu_model_changed);
+            }
+            if (had_importer) on_menu_model_changed();
+        }
+
+        private void on_menu_model_changed() {
+            notify_property("menu-model");
+            notify_property("action-group");
         }
 
         private static string? expected_property_type(string prop_name) {
@@ -501,18 +537,12 @@ namespace AstalTray {
                         if (new_menu_path != menu_path) {
                             menu_path = new_menu_path;
                             if (menu_path != null) {
-                                this.menu_importer = new DBusMenu.Importer(
+                                set_menu_importer(new DBusMenu.Importer(
                                     proxy.get_name_owner(),
                                     menu_path
-                                );
-                                this.menu_importer.notify["model"].connect(() => {
-                                    notify_property("menu-model");
-                                    notify_property("action-group");
-                                });
+                                ));
                             } else {
-                                this.menu_importer = null;
-                                notify_property("menu-model");
-                                notify_property("action-group");
+                                set_menu_importer(null);
                             }
                         }
                         break;
@@ -584,6 +614,8 @@ namespace AstalTray {
                 -1,
                 null
             );
+
+            if (detached) return;
 
             VariantIter prop_iter;
             parameters.get("(a{sv})", out prop_iter);
