@@ -58,7 +58,7 @@ namespace AstalHyprland {
         }
 
         public void kill() {
-            if(Hyprland.get_default().config_provider == ConfigProvider.LUA) {
+            if (Hyprland.get_default().config_provider == ConfigProvider.LUA) {
                 Hyprland.get_default().dispatch("window.close", @"\"address:0x$address\"");
                 return;
             }
@@ -67,7 +67,7 @@ namespace AstalHyprland {
         }
 
         public void focus() {
-            if(Hyprland.get_default().config_provider == ConfigProvider.LUA) {
+            if (Hyprland.get_default().config_provider == ConfigProvider.LUA) {
                 Hyprland.get_default().dispatch("focus", @"{window=\"address:0x$address\"}");
                 return;
             }
@@ -77,16 +77,19 @@ namespace AstalHyprland {
 
         public void move_to(Workspace ws) {
             var id = ws.id.to_string();
-            if(Hyprland.get_default().config_provider == ConfigProvider.LUA) {
-                Hyprland.get_default().dispatch("window.move", @"{window=\"address:0x$address\",workspace=$id,follow=false}");
+            if (Hyprland.get_default().config_provider == ConfigProvider.LUA) {
+                Hyprland.get_default().dispatch(
+                    "window.move",
+                    @"{window=\"address:0x$address\",workspace=$id,follow=false}"
+                );
                 return;
             }
 
-            Hyprland.get_default().dispatch("movetoworkspacesilent", @"$id,address:0x$address"); 
+            Hyprland.get_default().dispatch("movetoworkspacesilent", @"$id,address:0x$address");
         }
 
         public void toggle_floating() {
-            if(Hyprland.get_default().config_provider == ConfigProvider.LUA) {
+            if (Hyprland.get_default().config_provider == ConfigProvider.LUA) {
                 Hyprland.get_default().dispatch("window.float", @"{window=\"address:0x$address\"}");
                 return;
             }
