@@ -10,6 +10,8 @@ namespace AstalHyprland {
         public List<weak Client> clients { owned get { return _clients.copy(); } }
         public bool has_fullscreen { get; private set; }
         public Client last_client { get; private set; }
+        public bool is_persistent { get; private set; }
+        public string tiled_layout { get; private set; }
 
         public Workspace.dummy(int id, Monitor? monitor) {
             this.id = id;
@@ -38,6 +40,9 @@ namespace AstalHyprland {
 
             monitor = hyprland.get_monitor((int)obj.get_int_member("monitorID"));
             last_client = hyprland.get_client(obj.get_string_member("lastwindow"));
+
+            is_persistent = obj.get_boolean_member("ispersistent");
+            tiled_layout = obj.get_string_member("tiledLayout");
 
             var list = filter_clients();
             if (_clients.length() != list.length()) {
