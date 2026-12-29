@@ -67,6 +67,9 @@ void astal_cava_cava_set_high_cutoff(AstalCavaCava* self, gint high_cutoff);
 gint astal_cava_cava_get_samplerate(AstalCavaCava* self);
 void astal_cava_cava_set_samplerate(AstalCavaCava* self, gint samplerate);
 
+gboolean astal_cava_cava_get_always_monitor(AstalCavaCava* self);
+void astal_cava_cava_set_always_monitor(AstalCavaCava* self, gboolean always_monitor);
+
 G_END_DECLS
 
 #endif  // !ASTAL_CAVA_H

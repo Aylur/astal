@@ -19,6 +19,7 @@ struct _AstalCavaCava {
     AstalCavaInput input;
     gchar* audio_source;
     gboolean active;
+    gboolean always_monitor;
     gint channels;
     gint low_cutoff;
     gint high_cutoff;
@@ -298,6 +299,7 @@ typedef enum {
     ASTAL_CAVA_CAVA_PROP_FRAMERATE,
     ASTAL_CAVA_CAVA_PROP_INPUT,
     ASTAL_CAVA_CAVA_PROP_SOURCE,
+    ASTAL_CAVA_CAVA_PROP_ALWAYS_MONITOR,
     ASTAL_CAVA_CAVA_PROP_CHANNELS,
     ASTAL_CAVA_CAVA_PROP_LOW_CUTOFF,
     ASTAL_CAVA_CAVA_PROP_HIGH_CUTOFF,
@@ -416,6 +418,7 @@ static void astal_cava_cava_start(AstalCavaCava* self) {
         .noise_reduction = self->noise_reduction,
         .framerate = self->framerate,
         .input = astal_input_to_cava(self->input),
+        .active = self->always_monitor,
         .channels = self->channels,
         .lower_cut_off = self->low_cutoff,
         .upper_cut_off = self->high_cutoff,
@@ -703,6 +706,16 @@ void astal_cava_cava_set_samplerate(AstalCavaCava* self, gint samplerate) {
     astal_cava_cava_notify(self, ASTAL_CAVA_CAVA_PROP_SAMPLERATE);
 }
 
+gboolean astal_cava_cava_get_always_monitor(AstalCavaCava* self) { return self->always_monitor; }
+
+void astal_cava_cava_set_always_monitor(AstalCavaCava* self, gboolean always_monitor) {
+    if (self->always_monitor == always_monitor) return;
+    AstalCavaCavaPrivate* priv = astal_cava_cava_get_instance_private(self);
+    self->always_monitor = always_monitor;
+    if (priv->constructed) astal_cava_cava_restart(self);
+    astal_cava_cava_notify(self, ASTAL_CAVA_CAVA_PROP_ALWAYS_MONITOR);
+}
+
 static void astal_cava_cava_set_property(GObject* object, guint property_id, const GValue* value,
                                          GParamSpec* pspec) {
     AstalCavaCava* self = ASTAL_CAVA_CAVA(object);
@@ -731,6 +744,9 @@ static void astal_cava_cava_set_property(GObject* object, guint property_id, con
             break;
         case ASTAL_CAVA_CAVA_PROP_SOURCE:
             astal_cava_cava_set_source(self, g_value_get_string(value));
+            break;
+        case ASTAL_CAVA_CAVA_PROP_ALWAYS_MONITOR:
+            astal_cava_cava_set_always_monitor(self, g_value_get_boolean(value));
             break;
         case ASTAL_CAVA_CAVA_PROP_CHANNELS:
             astal_cava_cava_set_channels(self, g_value_get_int(value));
@@ -781,6 +797,9 @@ static void astal_cava_cava_get_property(GObject* object, guint property_id, GVa
             break;
         case ASTAL_CAVA_CAVA_PROP_SOURCE:
             g_value_set_string(value, self->audio_source);
+            break;
+        case ASTAL_CAVA_CAVA_PROP_ALWAYS_MONITOR:
+            g_value_set_boolean(value, self->always_monitor);
             break;
         case ASTAL_CAVA_CAVA_PROP_CHANNELS:
             g_value_set_int(value, self->channels);
@@ -942,6 +961,15 @@ static void astal_cava_cava_class_init(AstalCavaCavaClass* class) {
     astal_cava_cava_properties[ASTAL_CAVA_CAVA_PROP_FRAMERATE] =
         g_param_spec_int("framerate", "framerate", "framerate", 1, G_MAXINT, 60,
                          ASTAL_CAVA_PARAM_FLAGS);
+    /**
+     * AstalCavaCava:always-monitor:
+     *
+     * whether or not to actively monitor sources when the graph is idle. Setting this to true will
+     * prevent the underlying device from suspending. Only has an effect if using pipewire.
+     */
+    astal_cava_cava_properties[ASTAL_CAVA_CAVA_PROP_ALWAYS_MONITOR] =
+        g_param_spec_boolean("always-monitor", "always-monitor", "always monitor", FALSE,
+                             ASTAL_CAVA_PARAM_FLAGS);
     /**
      * AstalCavaCava:channels:
      *
