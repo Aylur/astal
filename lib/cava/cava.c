@@ -142,30 +142,38 @@ static gboolean astal_cava_worker_finished(gpointer data) {
     g_debug("worker %p: completion dispatched on main context", worker);
     if (cava) {
         AstalCavaCavaPrivate* priv = astal_cava_cava_get_instance_private(cava);
-        if (priv->worker == worker &&
-            (priv->state == ASTAL_CAVA_STATE_STOPPING ||
-             priv->state == ASTAL_CAVA_STATE_RESTART_PENDING)) {
-            g_debug("worker %p: shutdown completed in state %s", worker,
-                    astal_cava_state_name(priv->state));
+        if (priv->worker == worker) {
+            gboolean restart = priv->state == ASTAL_CAVA_STATE_RESTART_PENDING && cava->active;
+            gboolean unexpected = priv->state == ASTAL_CAVA_STATE_RUNNING;
+
+            g_debug("worker %p: finished in state %s", worker, astal_cava_state_name(priv->state));
             if (priv->shutdown_timeout_id) {
                 g_source_remove(priv->shutdown_timeout_id);
                 priv->shutdown_timeout_id = 0;
             }
+            if (priv->timer_id) {
+                g_source_remove(priv->timer_id);
+                priv->timer_id = 0;
+            }
 
-            gboolean restart = priv->state == ASTAL_CAVA_STATE_RESTART_PENDING && cava->active;
             priv->worker = NULL;
             priv->state = ASTAL_CAVA_STATE_STOPPED;
-            if (restart)
-                g_debug("worker %p: starting replacement after clean shutdown", worker);
             astal_cava_worker_unref(worker);
 
-            astal_cava_worker_unref(worker);
-            if (restart) astal_cava_cava_start(cava);
-            g_object_unref(cava);
-            return G_SOURCE_REMOVE;
+            if (restart) {
+                g_debug("worker %p: starting replacement after clean shutdown", worker);
+                astal_cava_cava_start(cava);
+            } else if (unexpected) {
+                const char* message = worker->audio_data.error_message;
+                g_warning("audio capture stopped unexpectedly: %s",
+                          message[0] != '\0' ? message : "unknown error");
+                cava->active = FALSE;
+                g_object_notify(G_OBJECT(cava), "active");
+            }
+        } else {
+            g_debug("worker %p: completion is stale (current worker %p, state %s)", worker,
+                    priv->worker, astal_cava_state_name(priv->state));
         }
-        g_debug("worker %p: completion is stale (current worker %p, state %s)", worker,
-                priv->worker, astal_cava_state_name(priv->state));
         g_object_unref(cava);
     } else {
         g_debug("worker %p: owner no longer exists", worker);
