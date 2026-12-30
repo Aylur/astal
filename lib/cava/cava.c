@@ -29,7 +29,7 @@ struct _AstalCavaCava {
 
 typedef struct {
     gatomicrefcount ref_count;
-    GWeakRef self;
+    GWeakRef cava;
     struct cava_plan* plan;
     struct config_params cfg;
     struct audio_data audio_data;
@@ -53,6 +53,8 @@ typedef struct {
 } AstalCavaCavaPrivate;
 
 #define CAVA_SHUTDOWN_TIMEOUT_MS 2000
+
+static GMutex plan_mutex;
 
 G_DEFINE_ENUM_TYPE(AstalCavaInput, astal_cava_input,
                    G_DEFINE_ENUM_VALUE(ASTAL_CAVA_INPUT_FIFO, "fifo"),
@@ -118,8 +120,10 @@ static void astal_cava_worker_unref(AstalCavaWorker* worker) {
     if (!g_atomic_ref_count_dec(&worker->ref_count)) return;
 
     g_debug("worker %p: releasing resources", worker);
-    g_weak_ref_clear(&worker->self);
+    g_weak_ref_clear(&worker->cava);
+    g_mutex_lock(&plan_mutex);
     cava_destroy(worker->plan);
+    g_mutex_unlock(&plan_mutex);
     audio_raw_clean(&worker->audio_raw);
     free(worker->audio_data.cava_in);
     g_free(worker->audio_data.source);
@@ -129,14 +133,15 @@ static void astal_cava_worker_unref(AstalCavaWorker* worker) {
 
 static void astal_cava_cava_start(AstalCavaCava* self);
 static void astal_cava_cava_stop(AstalCavaCava* self, AstalCavaState state);
+static gboolean exec_cava(AstalCavaCava* self);
 
 static gboolean astal_cava_worker_finished(gpointer data) {
     AstalCavaWorker* worker = data;
-    AstalCavaCava* self = g_weak_ref_get(&worker->self);
+    AstalCavaCava* cava = g_weak_ref_get(&worker->cava);
 
     g_debug("worker %p: completion dispatched on main context", worker);
-    if (self) {
-        AstalCavaCavaPrivate* priv = astal_cava_cava_get_instance_private(self);
+    if (cava) {
+        AstalCavaCavaPrivate* priv = astal_cava_cava_get_instance_private(cava);
         if (priv->worker == worker &&
             (priv->state == ASTAL_CAVA_STATE_STOPPING ||
              priv->state == ASTAL_CAVA_STATE_RESTART_PENDING)) {
@@ -147,7 +152,7 @@ static gboolean astal_cava_worker_finished(gpointer data) {
                 priv->shutdown_timeout_id = 0;
             }
 
-            gboolean restart = priv->state == ASTAL_CAVA_STATE_RESTART_PENDING && self->active;
+            gboolean restart = priv->state == ASTAL_CAVA_STATE_RESTART_PENDING && cava->active;
             priv->worker = NULL;
             priv->state = ASTAL_CAVA_STATE_STOPPED;
             if (restart)
@@ -155,13 +160,13 @@ static gboolean astal_cava_worker_finished(gpointer data) {
             astal_cava_worker_unref(worker);
 
             astal_cava_worker_unref(worker);
-            if (restart) astal_cava_cava_start(self);
-            g_object_unref(self);
+            if (restart) astal_cava_cava_start(cava);
+            g_object_unref(cava);
             return G_SOURCE_REMOVE;
         }
         g_debug("worker %p: completion is stale (current worker %p, state %s)", worker,
                 priv->worker, astal_cava_state_name(priv->state));
-        g_object_unref(self);
+        g_object_unref(cava);
     } else {
         g_debug("worker %p: owner no longer exists", worker);
     }
@@ -170,9 +175,42 @@ static gboolean astal_cava_worker_finished(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
+static gboolean astal_cava_worker_ready(gpointer data) {
+    AstalCavaWorker* worker = data;
+    AstalCavaCava* cava = g_weak_ref_get(&worker->cava);
+
+    if (cava) {
+        AstalCavaCavaPrivate* priv = astal_cava_cava_get_instance_private(cava);
+        if (priv->worker == worker && priv->state == ASTAL_CAVA_STATE_RUNNING) {
+            g_debug("worker %p: initialized; starting update timer", worker);
+            priv->timer_id =
+                g_timeout_add(1000 / worker->cfg.framerate, G_SOURCE_FUNC(exec_cava), cava);
+        } else {
+            g_debug("worker %p: initialized after being stopped; not starting timer", worker);
+        }
+        g_object_unref(cava);
+    }
+
+    astal_cava_worker_unref(worker);
+    return G_SOURCE_REMOVE;
+}
+
+static void astal_cava_worker_init_plan(AstalCavaWorker* worker) {
+    g_mutex_lock(&plan_mutex);
+    audio_raw_init(&worker->audio_data, &worker->audio_raw, &worker->cfg, &worker->plan);
+    g_mutex_unlock(&plan_mutex);
+
+    g_atomic_ref_count_inc(&worker->ref_count);
+    g_idle_add(astal_cava_worker_ready, worker);
+}
+
 static gpointer astal_cava_worker_run(gpointer data) {
     AstalCavaWorker* worker = data;
+
     g_debug("worker %p: input thread started", worker);
+
+    astal_cava_worker_init_plan(worker);
+
     worker->input_src(&worker->audio_data);
     g_debug("worker %p: input function returned; scheduling completion", worker);
     g_idle_add(astal_cava_worker_finished, worker);
@@ -285,9 +323,10 @@ static void astal_cava_cava_start(AstalCavaCava* self) {
     AstalCavaCavaPrivate* priv = astal_cava_cava_get_instance_private(self);
     g_return_if_fail(priv->worker == NULL);
     g_return_if_fail(priv->state == ASTAL_CAVA_STATE_STOPPED);
+
     AstalCavaWorker* worker = g_new0(AstalCavaWorker, 1);
     g_atomic_ref_count_init(&worker->ref_count);
-    g_weak_ref_init(&worker->self, self);
+    g_weak_ref_init(&worker->cava, self);
 
     if (self->framerate < 1) {
         self->framerate = 1;
@@ -431,7 +470,6 @@ static void astal_cava_cava_start(AstalCavaCava* self) {
     };
 
     worker->input_src = get_input(&worker->audio_data, &worker->cfg);
-    audio_raw_init(&worker->audio_data, &worker->audio_raw, &worker->cfg, &worker->plan);
 
     priv->worker = worker;
     priv->state = ASTAL_CAVA_STATE_RUNNING;
@@ -439,7 +477,6 @@ static void astal_cava_cava_start(AstalCavaCava* self) {
             worker->cfg.framerate);
     g_atomic_ref_count_inc(&worker->ref_count);
     g_thread_unref(g_thread_new("cava_input", astal_cava_worker_run, worker));
-    priv->timer_id = g_timeout_add(1000 / worker->cfg.framerate, G_SOURCE_FUNC(exec_cava), self);
 }
 
 static void astal_cava_cava_restart(AstalCavaCava* self) {
