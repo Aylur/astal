@@ -619,9 +619,25 @@ void astal_cava_cava_set_input(AstalCavaCava* self, AstalCavaInput input) {
     if (priv->constructed) astal_cava_cava_restart(self);
 }
 
-gchar* astal_cava_cava_get_source(AstalCavaCava* self) { return self->audio_source; }
+/**
+ * astal_cava_cava_get_source
+ * @self: the AstalCavaCava object
+ *
+ * gets the audio source.
+ *
+ * Returns: (transfer none): the audio source
+ */
+const gchar* astal_cava_cava_get_source(AstalCavaCava* self) { return self->audio_source; }
 
+/**
+ * astal_cava_cava_set_source
+ * @self: the AstalCavaCava object
+ * @source: (nullable): the audio source, or %NULL to use "auto"
+ *
+ * sets the audio source.
+ */
 void astal_cava_cava_set_source(AstalCavaCava* self, const gchar* source) {
+    if (source == NULL) source = "auto";
     if (g_strcmp0(self->audio_source, source) == 0) return;
     AstalCavaCavaPrivate* priv = astal_cava_cava_get_instance_private(self);
     g_free(self->audio_source);
@@ -830,6 +846,7 @@ static void astal_cava_cava_finalize(GObject* object) {
     AstalCavaCava* self = ASTAL_CAVA_CAVA(object);
 
     g_array_free(self->values, TRUE);
+    g_free(self->audio_source);
 
     G_OBJECT_CLASS(astal_cava_cava_parent_class)->finalize(object);
 }

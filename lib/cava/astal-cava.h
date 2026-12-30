@@ -52,7 +52,7 @@ void astal_cava_cava_set_framerate(AstalCavaCava* self, gint framerate);
 AstalCavaInput astal_cava_cava_get_input(AstalCavaCava* self);
 void astal_cava_cava_set_input(AstalCavaCava* self, AstalCavaInput input);
 
-gchar* astal_cava_cava_get_source(AstalCavaCava* self);
+const gchar* astal_cava_cava_get_source(AstalCavaCava* self);
 void astal_cava_cava_set_source(AstalCavaCava* self, const gchar* source);
 
 gint astal_cava_cava_get_channels(AstalCavaCava* self);
