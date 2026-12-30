@@ -305,6 +305,9 @@ typedef enum {
     ASTAL_CAVA_CAVA_N_PROPERTIES
 } AstalCavaProperties;
 
+#define ASTAL_CAVA_PARAM_FLAGS \
+    (G_PARAM_READWRITE | G_PARAM_CONSTRUCT | G_PARAM_EXPLICIT_NOTIFY)
+
 static GParamSpec* astal_cava_cava_properties[ASTAL_CAVA_CAVA_N_PROPERTIES] = {
     NULL,
 };
@@ -363,6 +366,17 @@ static void astal_cava_cava_stop(AstalCavaCava* self, AstalCavaState state) {
         g_timeout_add(CAVA_SHUTDOWN_TIMEOUT_MS, astal_cava_cava_shutdown_timeout, self);
 }
 
+static void astal_cava_cava_notify(AstalCavaCava* self, AstalCavaProperties property) {
+    g_object_notify_by_pspec(G_OBJECT(self), astal_cava_cava_properties[property]);
+}
+
+static void astal_cava_cava_update_int(AstalCavaCava* self, gint* field, gint value,
+                                       AstalCavaProperties property) {
+    if (*field == value) return;
+    *field = value;
+    astal_cava_cava_notify(self, property);
+}
+
 static void astal_cava_cava_start(AstalCavaCava* self) {
     AstalCavaCavaPrivate* priv = astal_cava_cava_get_instance_private(self);
     g_return_if_fail(priv->worker == NULL);
@@ -372,29 +386,23 @@ static void astal_cava_cava_start(AstalCavaCava* self) {
     g_atomic_ref_count_init(&worker->ref_count);
     g_weak_ref_init(&worker->cava, self);
 
-    self->framerate = CLAMP(self->framerate, 1, CAVA_MAX_FRAMERATE);
+    gint low_cutoff = CLAMP(self->low_cutoff, 1, CAVA_MAX_SAMPLERATE / 2 - 2);
+    gint high_cutoff = CLAMP(self->high_cutoff, low_cutoff + 1, CAVA_MAX_SAMPLERATE / 2 - 1);
+    gint samplerate = CLAMP(self->samplerate, high_cutoff * 2 + 1, CAVA_MAX_SAMPLERATE);
+    gint channels = self->channels == 1 ? 1 : 2;
+    gint outputs = self->stereo && channels == 2 ? 2 : 1;
+    gint bars = CLAMP(self->bars, outputs, outputs * CAVA_MAX_BARS_PER_CHANNEL);
+    gint framerate = CLAMP(self->framerate, 1, CAVA_MAX_FRAMERATE);
 
-    self->high_cutoff = CLAMP(self->high_cutoff, 2, CAVA_MAX_SAMPLERATE / 2 - 1);
-    self->low_cutoff = CLAMP(self->low_cutoff, 1, CAVA_MAX_SAMPLERATE / 2 - 2);
-
-    if (self->high_cutoff <= self->low_cutoff) {
-        self->high_cutoff = self->low_cutoff + 1;
-    }
-
-    self->samplerate = MIN(self->samplerate, CAVA_MAX_SAMPLERATE);
-    if (self->samplerate / 2 <= self->high_cutoff) {
-        self->samplerate = self->high_cutoff * 2 + 1;
-    }
-
-    if (self->channels < 1 || self->channels > 2) {
-        self->channels = 2;
-    }
-
-    if (self->stereo && self->channels == 2) {
-        self->bars = CLAMP(self->bars, 2, 2 * CAVA_MAX_BARS_PER_CHANNEL);
-    } else {
-        self->bars = CLAMP(self->bars, 1, CAVA_MAX_BARS_PER_CHANNEL);
-    }
+    g_object_freeze_notify(G_OBJECT(self));
+    astal_cava_cava_update_int(self, &self->low_cutoff, low_cutoff, ASTAL_CAVA_CAVA_PROP_LOW_CUTOFF);
+    astal_cava_cava_update_int(self, &self->high_cutoff, high_cutoff,
+                               ASTAL_CAVA_CAVA_PROP_HIGH_CUTOFF);
+    astal_cava_cava_update_int(self, &self->samplerate, samplerate,
+                               ASTAL_CAVA_CAVA_PROP_SAMPLERATE);
+    astal_cava_cava_update_int(self, &self->channels, channels, ASTAL_CAVA_CAVA_PROP_CHANNELS);
+    astal_cava_cava_update_int(self, &self->bars, bars, ASTAL_CAVA_CAVA_PROP_BARS);
+    astal_cava_cava_update_int(self, &self->framerate, framerate, ASTAL_CAVA_CAVA_PROP_FRAMERATE);
 
     worker->cfg = (struct config_params){
         .inAtty = 0,
@@ -521,6 +529,7 @@ static void astal_cava_cava_start(AstalCavaCava* self) {
             worker->cfg.framerate);
     g_atomic_ref_count_inc(&worker->ref_count);
     g_thread_unref(g_thread_new("cava_input", astal_cava_worker_run, worker));
+    g_object_thaw_notify(G_OBJECT(self));
 }
 
 static void astal_cava_cava_restart(AstalCavaCava* self) {
@@ -542,14 +551,16 @@ void astal_cava_cava_set_active(AstalCavaCava* self, gboolean active) {
 
     self->active = active;
 
-    if (!priv->constructed) return;
-    if (!active) {
-        astal_cava_cava_stop(self, ASTAL_CAVA_STATE_STOPPING);
-    } else if (priv->worker) {
-        astal_cava_cava_stop(self, ASTAL_CAVA_STATE_RESTART_PENDING);
-    } else {
-        astal_cava_cava_start(self);
+    if (priv->constructed) {
+        if (!active) {
+            astal_cava_cava_stop(self, ASTAL_CAVA_STATE_STOPPING);
+        } else if (priv->worker) {
+            astal_cava_cava_stop(self, ASTAL_CAVA_STATE_RESTART_PENDING);
+        } else {
+            astal_cava_cava_start(self);
+        }
     }
+    astal_cava_cava_notify(self, ASTAL_CAVA_CAVA_PROP_ACTIVE);
 }
 
 /**
@@ -572,6 +583,7 @@ void astal_cava_cava_set_bars(AstalCavaCava* self, gint bars) {
         g_array_set_size(self->values, self->bars);
         astal_cava_cava_restart(self);
     }
+    astal_cava_cava_notify(self, ASTAL_CAVA_CAVA_PROP_BARS);
 }
 
 gboolean astal_cava_cava_get_autosens(AstalCavaCava* self) { return self->autosens; }
@@ -581,6 +593,7 @@ void astal_cava_cava_set_autosens(AstalCavaCava* self, gboolean autosens) {
     AstalCavaCavaPrivate* priv = astal_cava_cava_get_instance_private(self);
     self->autosens = autosens;
     if (priv->constructed) astal_cava_cava_restart(self);
+    astal_cava_cava_notify(self, ASTAL_CAVA_CAVA_PROP_AUTOSENS);
 }
 
 gboolean astal_cava_cava_get_stereo(AstalCavaCava* self) { return self->stereo; }
@@ -590,6 +603,7 @@ void astal_cava_cava_set_stereo(AstalCavaCava* self, gboolean stereo) {
     AstalCavaCavaPrivate* priv = astal_cava_cava_get_instance_private(self);
     self->stereo = stereo;
     if (priv->constructed) astal_cava_cava_restart(self);
+    astal_cava_cava_notify(self, ASTAL_CAVA_CAVA_PROP_STEREO);
 }
 
 gdouble astal_cava_cava_get_noise_reduction(AstalCavaCava* self) { return self->noise_reduction; }
@@ -599,6 +613,7 @@ void astal_cava_cava_set_noise_reduction(AstalCavaCava* self, gdouble noise) {
     AstalCavaCavaPrivate* priv = astal_cava_cava_get_instance_private(self);
     self->noise_reduction = noise;
     if (priv->constructed) astal_cava_cava_restart(self);
+    astal_cava_cava_notify(self, ASTAL_CAVA_CAVA_PROP_NOISE);
 }
 
 gint astal_cava_cava_get_framerate(AstalCavaCava* self) { return self->framerate; }
@@ -608,6 +623,7 @@ void astal_cava_cava_set_framerate(AstalCavaCava* self, gint framerate) {
     AstalCavaCavaPrivate* priv = astal_cava_cava_get_instance_private(self);
     self->framerate = framerate;
     if (priv->constructed) astal_cava_cava_restart(self);
+    astal_cava_cava_notify(self, ASTAL_CAVA_CAVA_PROP_FRAMERATE);
 }
 
 AstalCavaInput astal_cava_cava_get_input(AstalCavaCava* self) { return self->input; }
@@ -617,6 +633,7 @@ void astal_cava_cava_set_input(AstalCavaCava* self, AstalCavaInput input) {
     AstalCavaCavaPrivate* priv = astal_cava_cava_get_instance_private(self);
     self->input = input;
     if (priv->constructed) astal_cava_cava_restart(self);
+    astal_cava_cava_notify(self, ASTAL_CAVA_CAVA_PROP_INPUT);
 }
 
 /**
@@ -643,6 +660,7 @@ void astal_cava_cava_set_source(AstalCavaCava* self, const gchar* source) {
     g_free(self->audio_source);
     self->audio_source = g_strdup(source);
     if (priv->constructed) astal_cava_cava_restart(self);
+    astal_cava_cava_notify(self, ASTAL_CAVA_CAVA_PROP_SOURCE);
 }
 
 gint astal_cava_cava_get_channels(AstalCavaCava* self) { return self->channels; }
@@ -652,6 +670,7 @@ void astal_cava_cava_set_channels(AstalCavaCava* self, gint channels) {
     AstalCavaCavaPrivate* priv = astal_cava_cava_get_instance_private(self);
     self->channels = channels;
     if (priv->constructed) astal_cava_cava_restart(self);
+    astal_cava_cava_notify(self, ASTAL_CAVA_CAVA_PROP_CHANNELS);
 }
 
 gint astal_cava_cava_get_low_cutoff(AstalCavaCava* self) { return self->low_cutoff; }
@@ -661,6 +680,7 @@ void astal_cava_cava_set_low_cutoff(AstalCavaCava* self, gint low_cutoff) {
     AstalCavaCavaPrivate* priv = astal_cava_cava_get_instance_private(self);
     self->low_cutoff = low_cutoff;
     if (priv->constructed) astal_cava_cava_restart(self);
+    astal_cava_cava_notify(self, ASTAL_CAVA_CAVA_PROP_LOW_CUTOFF);
 }
 
 gint astal_cava_cava_get_high_cutoff(AstalCavaCava* self) { return self->high_cutoff; }
@@ -670,6 +690,7 @@ void astal_cava_cava_set_high_cutoff(AstalCavaCava* self, gint high_cutoff) {
     AstalCavaCavaPrivate* priv = astal_cava_cava_get_instance_private(self);
     self->high_cutoff = high_cutoff;
     if (priv->constructed) astal_cava_cava_restart(self);
+    astal_cava_cava_notify(self, ASTAL_CAVA_CAVA_PROP_HIGH_CUTOFF);
 }
 
 gint astal_cava_cava_get_samplerate(AstalCavaCava* self) { return self->samplerate; }
@@ -679,6 +700,7 @@ void astal_cava_cava_set_samplerate(AstalCavaCava* self, gint samplerate) {
     AstalCavaCavaPrivate* priv = astal_cava_cava_get_instance_private(self);
     self->samplerate = samplerate;
     if (priv->constructed) astal_cava_cava_restart(self);
+    astal_cava_cava_notify(self, ASTAL_CAVA_CAVA_PROP_SAMPLERATE);
 }
 
 static void astal_cava_cava_set_property(GObject* object, guint property_id, const GValue* value,
@@ -879,7 +901,7 @@ static void astal_cava_cava_class_init(AstalCavaCavaClass* class) {
      * not be updated.
      */
     astal_cava_cava_properties[ASTAL_CAVA_CAVA_PROP_ACTIVE] = g_param_spec_boolean(
-        "active", "active", "active", TRUE, G_PARAM_READWRITE | G_PARAM_CONSTRUCT);
+        "active", "active", "active", TRUE, ASTAL_CAVA_PARAM_FLAGS);
     /**
      * AstalCavaCava:bars:
      *
@@ -887,7 +909,7 @@ static void astal_cava_cava_class_init(AstalCavaCavaClass* class) {
      */
     astal_cava_cava_properties[ASTAL_CAVA_CAVA_PROP_BARS] =
         g_param_spec_int("bars", "bars", "number of bars per channel", 1, G_MAXINT, 20,
-                         G_PARAM_READWRITE | G_PARAM_CONSTRUCT);
+                         ASTAL_CAVA_PARAM_FLAGS);
     /**
      * AstalCavaCava:autosens:
      *
@@ -895,14 +917,14 @@ static void astal_cava_cava_class_init(AstalCavaCavaClass* class) {
      */
     astal_cava_cava_properties[ASTAL_CAVA_CAVA_PROP_AUTOSENS] =
         g_param_spec_boolean("autosens", "autosens", "dynamically adjust sensitivity", TRUE,
-                             G_PARAM_READWRITE | G_PARAM_CONSTRUCT);
+                             ASTAL_CAVA_PARAM_FLAGS);
     /**
      * AstalCavaCava:cava:
      *
      * When set the output will contain visualization data for both channels.
      */
     astal_cava_cava_properties[ASTAL_CAVA_CAVA_PROP_STEREO] = g_param_spec_boolean(
-        "stereo", "stereo", "stereo", FALSE, G_PARAM_READWRITE | G_PARAM_CONSTRUCT);
+        "stereo", "stereo", "stereo", FALSE, ASTAL_CAVA_PARAM_FLAGS);
     /**
      * AstalCavaCava:noise-reduction:
      *
@@ -911,7 +933,7 @@ static void astal_cava_cava_class_init(AstalCavaCavaClass* class) {
      */
     astal_cava_cava_properties[ASTAL_CAVA_CAVA_PROP_NOISE] =
         g_param_spec_double("noise_reduction", "noise_reduction", "noise reduction", 0, 1, 0.77,
-                            G_PARAM_READWRITE | G_PARAM_CONSTRUCT);
+                            ASTAL_CAVA_PARAM_FLAGS);
     /**
      * AstalCavaCava:framerate:
      *
@@ -919,14 +941,14 @@ static void astal_cava_cava_class_init(AstalCavaCavaClass* class) {
      */
     astal_cava_cava_properties[ASTAL_CAVA_CAVA_PROP_FRAMERATE] =
         g_param_spec_int("framerate", "framerate", "framerate", 1, G_MAXINT, 60,
-                         G_PARAM_READWRITE | G_PARAM_CONSTRUCT);
+                         ASTAL_CAVA_PARAM_FLAGS);
     /**
      * AstalCavaCava:channels:
      *
      * how many input channels to consider
      */
     astal_cava_cava_properties[ASTAL_CAVA_CAVA_PROP_CHANNELS] = g_param_spec_int(
-        "channels", "channels", "channels", 1, 2, 2, G_PARAM_READWRITE | G_PARAM_CONSTRUCT);
+        "channels", "channels", "channels", 1, 2, 2, ASTAL_CAVA_PARAM_FLAGS);
     /**
      * AstalCavaCava:low-cutoff:
      *
@@ -934,7 +956,7 @@ static void astal_cava_cava_class_init(AstalCavaCavaClass* class) {
      */
     astal_cava_cava_properties[ASTAL_CAVA_CAVA_PROP_LOW_CUTOFF] =
         g_param_spec_int("low-cutoff", "low-cutoff", "lower frequency cutoff", 1, G_MAXINT, 50,
-                         G_PARAM_READWRITE | G_PARAM_CONSTRUCT);
+                         ASTAL_CAVA_PARAM_FLAGS);
     /**
      * AstalCavaCava:high-cutoff:
      *
@@ -942,7 +964,7 @@ static void astal_cava_cava_class_init(AstalCavaCavaClass* class) {
      */
     astal_cava_cava_properties[ASTAL_CAVA_CAVA_PROP_HIGH_CUTOFF] =
         g_param_spec_int("high-cutoff", "high-cutoff", "higher frequency cutoff", 1, G_MAXINT,
-                         10000, G_PARAM_READWRITE | G_PARAM_CONSTRUCT);
+                         10000, ASTAL_CAVA_PARAM_FLAGS);
     /**
      * AstalCavaCava:samplerate:
      *
@@ -950,7 +972,7 @@ static void astal_cava_cava_class_init(AstalCavaCavaClass* class) {
      */
     astal_cava_cava_properties[ASTAL_CAVA_CAVA_PROP_SAMPLERATE] =
         g_param_spec_int("samplerate", "samplerate", "samplerate", 1, G_MAXINT, 44100,
-                         G_PARAM_READWRITE | G_PARAM_CONSTRUCT);
+                         ASTAL_CAVA_PARAM_FLAGS);
     /**
      * AstalCavaCava:input: (type AstalCavaInput)
      *
@@ -958,7 +980,7 @@ static void astal_cava_cava_class_init(AstalCavaCavaClass* class) {
      */
     astal_cava_cava_properties[ASTAL_CAVA_CAVA_PROP_INPUT] =
         g_param_spec_enum("input", "input", "input", ASTAL_CAVA_TYPE_INPUT,
-                          ASTAL_CAVA_INPUT_PIPEWIRE, G_PARAM_READWRITE | G_PARAM_CONSTRUCT);
+                          ASTAL_CAVA_INPUT_PIPEWIRE, ASTAL_CAVA_PARAM_FLAGS);
     /**
      * AstalCavaCava:source:
      *
@@ -966,7 +988,7 @@ static void astal_cava_cava_class_init(AstalCavaCavaClass* class) {
      * property.
      */
     astal_cava_cava_properties[ASTAL_CAVA_CAVA_PROP_SOURCE] = g_param_spec_string(
-        "source", "source", "source", "auto", G_PARAM_READWRITE | G_PARAM_CONSTRUCT);
+        "source", "source", "source", "auto", ASTAL_CAVA_PARAM_FLAGS);
     g_object_class_install_properties(object_class, ASTAL_CAVA_CAVA_N_PROPERTIES,
                                       astal_cava_cava_properties);
 }
