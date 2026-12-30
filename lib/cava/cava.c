@@ -35,6 +35,7 @@ typedef struct {
     struct audio_data audio_data;
     struct audio_raw audio_raw;
     ptr input_src;
+    gboolean pad_values;
 } AstalCavaWorker;
 
 typedef enum {
@@ -53,6 +54,10 @@ typedef struct {
 } AstalCavaCavaPrivate;
 
 #define CAVA_SHUTDOWN_TIMEOUT_MS 2000
+
+#define CAVA_MAX_BARS_PER_CHANNEL 512
+#define CAVA_MAX_FRAMERATE 1000
+#define CAVA_MAX_SAMPLERATE 150000
 
 static GMutex plan_mutex;
 
@@ -203,7 +208,27 @@ static gboolean astal_cava_worker_ready(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
+static void astal_cava_worker_clamp_config(AstalCavaWorker* worker) {
+    struct config_params* cfg = &worker->cfg;
+    gint rate = CLAMP(worker->audio_data.rate, 4, CAVA_MAX_SAMPLERATE);
+    gboolean stereo = cfg->stereo && worker->audio_data.channels == 2;
+
+    worker->audio_data.rate = rate;
+    cfg->upper_cut_off = CLAMP((gint)cfg->upper_cut_off, 2, rate / 2);
+    cfg->lower_cut_off = CLAMP((gint)cfg->lower_cut_off, 1, (gint)cfg->upper_cut_off - 1);
+
+    gint max_bars = rate <= 8125 ? 257 : CAVA_MAX_BARS_PER_CHANNEL;
+    if (stereo) max_bars *= 2;
+    cfg->fixedbars = CLAMP(cfg->fixedbars, stereo ? 2 : 1, max_bars);
+
+    if (stereo && cfg->fixedbars % 2 != 0) {
+        cfg->fixedbars--;
+        worker->pad_values = TRUE;
+    }
+}
+
 static void astal_cava_worker_init_plan(AstalCavaWorker* worker) {
+    astal_cava_worker_clamp_config(worker);
     g_mutex_lock(&plan_mutex);
     audio_raw_init(&worker->audio_data, &worker->audio_raw, &worker->cfg, &worker->plan);
     g_mutex_unlock(&plan_mutex);
@@ -296,6 +321,10 @@ static gboolean exec_cava(AstalCavaCava* self) {
 
     g_array_remove_range(self->values, 0, self->values->len);
     g_array_insert_vals(self->values, 0, worker->audio_raw.cava_out, worker->audio_raw.number_of_bars);
+    if (worker->pad_values) {
+        gdouble zero = 0;
+        g_array_append_val(self->values, zero);
+    }
 
     g_object_notify(G_OBJECT(self), "values");
 
@@ -343,28 +372,28 @@ static void astal_cava_cava_start(AstalCavaCava* self) {
     g_atomic_ref_count_init(&worker->ref_count);
     g_weak_ref_init(&worker->cava, self);
 
-    if (self->framerate < 1) {
-        self->framerate = 1;
-    }
+    self->framerate = CLAMP(self->framerate, 1, CAVA_MAX_FRAMERATE);
 
-    if (self->low_cutoff < 1) {
-        self->low_cutoff = 1;
-    }
+    self->high_cutoff = CLAMP(self->high_cutoff, 2, CAVA_MAX_SAMPLERATE / 2 - 1);
+    self->low_cutoff = CLAMP(self->low_cutoff, 1, CAVA_MAX_SAMPLERATE / 2 - 2);
 
-    if (self->high_cutoff < self->low_cutoff) {
+    if (self->high_cutoff <= self->low_cutoff) {
         self->high_cutoff = self->low_cutoff + 1;
     }
 
+    self->samplerate = MIN(self->samplerate, CAVA_MAX_SAMPLERATE);
     if (self->samplerate / 2 <= self->high_cutoff) {
         self->samplerate = self->high_cutoff * 2 + 1;
     }
 
-    if (self->bars < 1) {
-        self->bars = 1;
-    }
-
     if (self->channels < 1 || self->channels > 2) {
         self->channels = 2;
+    }
+
+    if (self->stereo && self->channels == 2) {
+        self->bars = CLAMP(self->bars, 2, 2 * CAVA_MAX_BARS_PER_CHANNEL);
+    } else {
+        self->bars = CLAMP(self->bars, 1, CAVA_MAX_BARS_PER_CHANNEL);
     }
 
     worker->cfg = (struct config_params){
@@ -535,6 +564,7 @@ GArray* astal_cava_cava_get_values(AstalCavaCava* self) { return self->values; }
 gint astal_cava_cava_get_bars(AstalCavaCava* self) { return self->bars; }
 
 void astal_cava_cava_set_bars(AstalCavaCava* self, gint bars) {
+    bars = CLAMP(bars, 1, 2 * CAVA_MAX_BARS_PER_CHANNEL);
     if (self->bars == bars) return;
     AstalCavaCavaPrivate* priv = astal_cava_cava_get_instance_private(self);
     self->bars = bars;
