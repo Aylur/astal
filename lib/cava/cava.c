@@ -204,6 +204,13 @@ static void astal_cava_worker_init_plan(AstalCavaWorker* worker) {
     g_idle_add(astal_cava_worker_ready, worker);
 }
 
+static void astal_cava_worker_input_done(gpointer data) {
+    AstalCavaWorker* worker = data;
+
+    g_debug("worker %p: input function ended; scheduling completion", worker);
+    g_idle_add(astal_cava_worker_finished, worker);
+}
+
 static gpointer astal_cava_worker_run(gpointer data) {
     AstalCavaWorker* worker = data;
 
@@ -211,9 +218,9 @@ static gpointer astal_cava_worker_run(gpointer data) {
 
     astal_cava_worker_init_plan(worker);
 
+    pthread_cleanup_push(astal_cava_worker_input_done, worker);
     worker->input_src(&worker->audio_data);
-    g_debug("worker %p: input function returned; scheduling completion", worker);
-    g_idle_add(astal_cava_worker_finished, worker);
+    pthread_cleanup_pop(1);
     return NULL;
 }
 
