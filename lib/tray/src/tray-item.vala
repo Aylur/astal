@@ -425,9 +425,10 @@ namespace AstalTray {
             Variant parameters
         ) {
             if (update_source != 0) return;
-            update_source = GLib.Timeout.add_once(10, () => {
+            update_source = GLib.Timeout.add(10, () => {
                 update_source = 0;
                 refresh_all_properties.begin();
+                return Source.REMOVE;
             });
         }
 
